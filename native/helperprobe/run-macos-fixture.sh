@@ -32,6 +32,7 @@ ENGINE_HOST="$SCRATCH/engine-host"
 LIB="$SCRATCH/libwmpf_probe_fixture.dylib"
 MARKER="$SCRATCH/constructor-ran.txt"
 REPORT="$SCRATCH/constructor-observations.txt"
+ENGINE_REPORT="$SCRATCH/engine-probe.log"
 FORBIDDEN="$PARENT/escape-write.txt"
 RUNNER=""
 WATCHDOG=""
@@ -134,9 +135,9 @@ if [[ "$ENGINE_PROBE" -eq 1 ]]; then
   fi
   set +e
   if [[ "$FACTORY_PROBE" -eq 1 ]]; then
-    /usr/bin/sandbox-exec -f "$PROFILE" "$ENGINE_HOST" --call-browsing-factory &
+    /usr/bin/sandbox-exec -f "$PROFILE" "$ENGINE_HOST" --call-browsing-factory >"$ENGINE_REPORT" 2>&1 &
   else
-    /usr/bin/sandbox-exec -f "$PROFILE" "$ENGINE_HOST" &
+    /usr/bin/sandbox-exec -f "$PROFILE" "$ENGINE_HOST" >"$ENGINE_REPORT" 2>&1 &
   fi
   RUNNER=$!
   (/usr/bin/perl -e 'sleep $ARGV[0]; kill "TERM", $ARGV[1]' 60 "$RUNNER") &
@@ -146,5 +147,19 @@ if [[ "$ENGINE_PROBE" -eq 1 ]]; then
   RUNNER=""
   cancel_watchdog
   set -e
-  if [[ "$ENGINE_STATUS" -ne 0 ]]; then echo "isolated engine dlopen probe exited with status $ENGINE_STATUS" >&2; exit "$ENGINE_STATUS"; fi
+  if [[ "$ENGINE_STATUS" -ne 0 ]]; then
+    /bin/cat "$ENGINE_REPORT" >&2
+    echo "isolated engine dlopen probe exited with status $ENGINE_STATUS" >&2
+    exit "$ENGINE_STATUS"
+  fi
+  /bin/cat "$ENGINE_REPORT"
+  if [[ "$FACTORY_PROBE" -eq 1 ]]; then
+    /usr/bin/grep -Fq 'factory_call=returned; result=non_null' "$ENGINE_REPORT" || { echo "factory did not return a non-null object" >&2; exit 1; }
+    /usr/bin/grep -Fq 'first_word_probe: object_readable=1 target_same_engine_image=1 bounded_8_pointer_read=1 target_read_only=1' "$ENGINE_REPORT" || { echo "factory object/table region checks failed" >&2; exit 1; }
+    /usr/bin/grep -Eq '^candidate_table_rva=0x[0-9a-f]+$' "$ENGINE_REPORT" || { echo "candidate table RVA was not reported" >&2; exit 1; }
+    for slot in {0..7}; do
+      /usr/bin/grep -Eq "^candidate_slot_${slot}=engine_rva:0x[0-9a-f]+$" "$ENGINE_REPORT" || { echo "candidate slot $slot did not resolve to the engine image" >&2; exit 1; }
+    done
+    echo "PASS: version-pinned factory and eight same-image candidate slots verified without invocation"
+  fi
 fi

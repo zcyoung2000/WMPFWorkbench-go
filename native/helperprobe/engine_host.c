@@ -104,6 +104,12 @@ int main(int argc, char **argv) {
                table_status == KERN_SUCCESS, table_read_only);
         if (table_status == KERN_SUCCESS && table_read_only && same_image) {
             const uintptr_t engine_base = (uintptr_t)factory_image.dli_fbase;
+            if (first_word >= engine_base) {
+                printf("candidate_table_rva=0x%" PRIxPTR "\n",
+                       first_word - engine_base);
+            } else {
+                puts("candidate_table_address_before_image_base");
+            }
             puts("candidate_table_prefix=8 pointers; no slot invoked; no full layout or signature inferred");
             for (size_t i = 0; i < 8; i++) {
                 Dl_info target_image;

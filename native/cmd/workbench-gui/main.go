@@ -10,6 +10,7 @@ import (
 	"embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -44,7 +45,7 @@ var assets embed.FS
 //go:embed assets/app_icon.jpg
 var iconData []byte
 
-const appVersion = "1.0.8"
+const appVersion = "1.0.9"
 
 // Repeated log lines are suppressed for this window after their timestamp is
 // removed; the 5s UI poller otherwise turns one failure into hundreds of rows.
@@ -799,6 +800,84 @@ func (b *Backend) DisconnectDebugger() map[string]any {
 	return result
 }
 
+func (b *Backend) packageDialogContext() context.Context {
+	if b.ctx != nil {
+		return b.ctx
+	}
+	return context.Background()
+}
+
+func (b *Backend) ChooseWxapkgFile() (string, error) {
+	if goruntime.GOOS != "darwin" {
+		return "", fmt.Errorf("此文件入口仅用于 macOS 原生版")
+	}
+	return runtime.OpenFileDialog(b.packageDialogContext(), runtime.OpenDialogOptions{
+		Title:   "选择用户提供的 wxapkg 包副本",
+		Filters: []runtime.FileFilter{{DisplayName: "微信小程序包 (*.wxapkg)", Pattern: "*.wxapkg"}},
+	})
+}
+
+func (b *Backend) ChooseWxapkgDirectory() (string, error) {
+	if goruntime.GOOS != "darwin" {
+		return "", fmt.Errorf("此目录入口仅用于 macOS 原生版")
+	}
+	return runtime.OpenDirectoryDialog(b.packageDialogContext(), runtime.OpenDialogOptions{
+		Title: "选择只包含待处理包副本的目录",
+	})
+}
+
+func (b *Backend) ChooseWxapkgOutputParent() (string, error) {
+	if goruntime.GOOS != "darwin" {
+		return "", fmt.Errorf("此目录入口仅用于 macOS 原生版")
+	}
+	return runtime.OpenDirectoryDialog(b.packageDialogContext(), runtime.OpenDialogOptions{
+		Title: "选择解包输出的父目录",
+	})
+}
+
+func (b *Backend) ChooseDecryptedWxapkgOutput(inputPath string) (string, error) {
+	if goruntime.GOOS != "darwin" {
+		return "", fmt.Errorf("此保存入口仅用于 macOS 原生版")
+	}
+	name := strings.TrimSuffix(filepath.Base(inputPath), filepath.Ext(inputPath)) + ".decrypted.wxapkg"
+	return runtime.SaveFileDialog(b.packageDialogContext(), runtime.SaveDialogOptions{
+		Title: "另存解密后的 wxapkg（不会覆盖已有文件）", DefaultFilename: name,
+		Filters: []runtime.FileFilter{{DisplayName: "wxapkg (*.wxapkg)", Pattern: "*.wxapkg"}},
+	})
+}
+
+func (b *Backend) InspectWxapkg(inputPath, appID string) (any, error) {
+	if goruntime.GOOS != "darwin" {
+		return nil, fmt.Errorf("显式文件包工具仅用于 macOS 原生版")
+	}
+	return b.svc.Call(b.packageDialogContext(), "decrypt_wxapkg", map[string]any{
+		"action": "inspect", "input_path": inputPath, "appid": appID,
+	})
+}
+
+func (b *Backend) ExtractWxapkg(inputPath, appID, outputParent, outputName string) (any, error) {
+	if goruntime.GOOS != "darwin" {
+		return nil, fmt.Errorf("显式文件包工具仅用于 macOS 原生版")
+	}
+	outputName = strings.TrimSpace(outputName)
+	if outputName == "" || filepath.Base(outputName) != outputName || outputName == "." || outputName == ".." {
+		return nil, errors.New("输出目录名只能是单个新目录名")
+	}
+	outputDir := filepath.Join(outputParent, outputName)
+	return b.svc.Call(b.packageDialogContext(), "decrypt_wxapkg", map[string]any{
+		"action": "extract", "input_path": inputPath, "appid": appID, "out_dir": outputDir,
+	})
+}
+
+func (b *Backend) DecryptWxapkgCopy(inputPath, appID, outputPath string) (any, error) {
+	if goruntime.GOOS != "darwin" {
+		return nil, fmt.Errorf("显式文件包工具仅用于 macOS 原生版")
+	}
+	return b.svc.Call(b.packageDialogContext(), "decrypt_wxapkg", map[string]any{
+		"action": "decrypt", "input_path": inputPath, "appid": appID, "out_file": outputPath,
+	})
+}
+
 func (b *Backend) Launch(appid, entry string, seconds int, hide bool) (any, error) {
 	if goruntime.GOOS == "darwin" {
 		return nil, fmt.Errorf("macOS 版当前不启用 Windows Runtime 启动链；请先在正常微信中手动打开目标")
@@ -1320,7 +1399,11 @@ func main() {
 			}()
 			if *selfCheck {
 				go func() {
-					time.Sleep(700 * time.Millisecond)
+					delay := 700 * time.Millisecond
+					if goruntime.GOOS == "darwin" {
+						delay = 4 * time.Second
+					}
+					time.Sleep(delay)
 					runtime.Quit(ctx)
 				}()
 			}

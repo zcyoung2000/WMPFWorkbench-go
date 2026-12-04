@@ -1025,6 +1025,9 @@ func (s *Service) Call(ctx context.Context, name string, args map[string]any) (a
 		row["listing_state"] = listing.State
 		return row, err
 	case "decrypt_wxapkg":
+		if s.OfflineSearchOnly() {
+			return s.inspectOrExtractWxapkgFile(ctx, args)
+		}
 		switch str(args, "action") {
 		case "start":
 			id := str(args, "appid")

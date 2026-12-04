@@ -67,6 +67,27 @@ func shapeSearchTool(tool contract.Tool, wechatReady, offlineOnly bool) contract
 	return tool
 }
 
+func shapeDarwinWxapkgTool(tool contract.Tool) contract.Tool {
+	var schema map[string]any
+	if json.Unmarshal(tool.InputSchema, &schema) != nil {
+		return tool
+	}
+	schema["properties"] = map[string]any{
+		"action":     map[string]any{"type": "string", "enum": []string{"inspect", "decrypt", "extract"}, "default": "inspect", "description": "inspect=检查包索引；decrypt=仅解密并另存新 wxapkg；extract=安全提取包内文件"},
+		"input_path": map[string]any{"type": "string", "description": "用户明确选择的绝对 .wxapkg 文件，或直接包含 .wxapkg 副本的目录；不扫描微信缓存"},
+		"appid":      map[string]any{"type": "string", "description": "仅对 V1MMWX 加密包必需，用于派生本地解密密钥；不是网站应用 ID"},
+		"out_file":   map[string]any{"type": "string", "description": "action=decrypt 时的新绝对文件路径；目标必须不存在"},
+		"out_dir":    map[string]any{"type": "string", "description": "action=extract 时的新绝对目录路径；目标必须不存在"},
+	}
+	schema["required"] = []string{"input_path"}
+	schema["additionalProperties"] = false
+	if encoded, err := json.Marshal(schema); err == nil {
+		tool.InputSchema = encoded
+	}
+	tool.Description = "macOS 显式输入包工具：inspect 检查用户选定的 .wxapkg 文件/目录；decrypt 需要 AppID，仅解密 V1MMWX 并另存到不存在的新文件；extract 安全提取索引文件到不存在的新目录。目录输入只读顶层 .wxapkg，不递归。不会扫描运行中的微信、runtime-profile、聊天/登录缓存。提取内容不是源码反编译或工程恢复；分别看 decrypt/unpack/source_restoration 字段。"
+	return tool
+}
+
 func retired(name string) string {
 	switch name {
 	case "source_export", "dump_source", "dump_source_via_cdp":
@@ -93,6 +114,9 @@ func New(c *core.Service) (*mcp.Server, error) {
 		}
 		if tool.Name == "search_mini_programs" {
 			tool = shapeSearchTool(tool, wechatReady, c != nil && c.OfflineSearchOnly())
+		}
+		if tool.Name == "decrypt_wxapkg" && c != nil && c.OfflineSearchOnly() {
+			tool = shapeDarwinWxapkgTool(tool)
 		}
 		var schema jsonschema.Schema
 		if err = json.Unmarshal(tool.InputSchema, &schema); err != nil {
@@ -215,6 +239,9 @@ func HTTP(c *core.Service, s *mcp.Server, token string, shutdown func()) (http.H
 			tool := t
 			if tool.Name == "search_mini_programs" {
 				tool = shapeSearchTool(tool, c.WechatSearchAvailable(), c.OfflineSearchOnly())
+			}
+			if tool.Name == "decrypt_wxapkg" && c.OfflineSearchOnly() {
+				tool = shapeDarwinWxapkgTool(tool)
 			}
 			rows = append(rows, map[string]any{"name": tool.Name, "description": tool.Description, "inputSchema": tool.InputSchema, "enabled": c.Config.Enabled(tool.Name)})
 		}

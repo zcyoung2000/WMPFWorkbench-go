@@ -42,7 +42,7 @@
 
 ## macOS 原生预览版
 
-macOS 有独立的 Darwin 原生构建链与简化界面，不经过虚拟机、Wine 或远程 Windows。其运行能力与 Windows 独立 WMPF 宿主不同：本机环境发现、手动打开微信、显式 loopback 调试连接可用；获权 PC OpenSDK 拉起、真实 Mac 调试端点、独立宿主和原生离线包工具仍未验收。详见 [macOS 原生版说明](docs/macos.md)。
+macOS 有独立的 Darwin 原生构建链与简化界面，不经过虚拟机、Wine 或远程 Windows。其运行能力与 Windows 独立 WMPF 宿主不同：本机环境发现、手动打开微信、显式 loopback 调试连接和用户明确提供的 wxapkg 副本解析/解密/安全解包可用；PC OpenSDK 自动拉起、真实 Mac 调试端点、独立宿主和 JS/XML 源码反编译仍未验收。详见 [macOS 原生版说明](docs/macos.md)。
 
 ```bash
 cd native

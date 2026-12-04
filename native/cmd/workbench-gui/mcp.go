@@ -91,6 +91,9 @@ func serveMCP(ctx context.Context, service *core.Service, transport string, port
 		if bind == "" {
 			bind = "127.0.0.1"
 		}
+		if goruntime.GOOS == "darwin" && bind != "127.0.0.1" {
+			return fmt.Errorf("macOS 原生版 MCP 仅允许 127.0.0.1 loopback 监听")
+		}
 		if bind != "127.0.0.1" && bind != "0.0.0.0" {
 			return fmt.Errorf("invalid mcp_bind: %s", bind)
 		}

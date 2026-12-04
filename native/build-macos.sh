@@ -46,8 +46,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>WMPFWorkbench</string>
   <key>CFBundleDisplayName</key><string>小程序工作台</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0.8</string>
-  <key>CFBundleVersion</key><string>1.0.8</string>
+  <key>CFBundleShortVersionString</key><string>1.0.9</string>
+  <key>CFBundleVersion</key><string>1.0.9</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

@@ -41,7 +41,7 @@ func (r *Runtime) OfflineSearchOnly() bool    { return true }
 func (r *Runtime) ToolAvailable(name string) bool {
 	switch name {
 	case "runtime_status", "search_mini_programs", "cdp_connect", "cdp_local_targets",
-		"cdp_evaluate", "cdp_send", "cdp_events", "cdp_scripts":
+		"cdp_evaluate", "cdp_send", "cdp_events", "cdp_scripts", "decrypt_wxapkg":
 		return true
 	default:
 		return false
@@ -65,8 +65,8 @@ func (r *Runtime) Capabilities() []Capability {
 		{ID: "open_wechat", Status: "available", Detail: "由用户点击后调用 macOS open 激活正常微信客户端"},
 		{ID: "cdp_attach", Status: "conditional", Detail: "仅支持用户显式提供的本机 loopback DevTools / LanDebug 端点；功能取决于目标授权与实际协议"},
 		{ID: "launch_published", Status: "unavailable", Detail: "尚无获权 PC OpenSDK 网站应用 HTTPS origin、ticket 与目标原始 ID"},
-		{ID: "independent_host", Status: "unverified", Detail: "Mac 引擎工厂导出仅为静态证据，ABI、授权、IPC 与首屏均未验证"},
-		{ID: "offline_package", Status: "unavailable", Detail: "现有解密器是 Windows exe 且会扫描项目运行时目录；macOS 版明确禁用，待加入显式文件输入的原生解析器"},
+		{ID: "independent_host", Status: "unverified", Detail: "静态确认 GetBrowsingService/FlueMain 导出；REA 记录 185 个 init-offset 和 1 个 mod-term 入口。构造器副作用、Mac ABI、授权、IPC 与首屏均未验证，因此不动态加载闭源引擎"},
+		{ID: "offline_package", Status: "available_with_limits", Detail: "仅处理用户显式选择的 wxapkg 文件或目录；V1MMWX 可用用户提供的 AppID 解密，明文包可直接解包。源码反编译/工程结构恢复不在此能力内"},
 	}
 }
 

@@ -4,6 +4,7 @@ package core
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"wmpfworkbench/internal/app"
 	"wmpfworkbench/internal/darwin"
 	"wmpfworkbench/internal/launch"
+	"wmpfworkbench/internal/wxapkgfile"
 )
 
 func TestDarwinCDPUsesExplicitLoopbackFixtureAndDisconnectsOnlySocket(t *testing.T) {
@@ -95,6 +97,57 @@ func TestDarwinServiceDoesNotInitializeWindowsSidecarOrProfileData(t *testing.T)
 	}
 }
 
+func tinyWxapkgFixture(name string, body []byte) []byte {
+	indexBytes := uint32(4 + 4 + len(name) + 8)
+	bodyBytes := uint32(len(body))
+	bodyOffset := uint32(14) + indexBytes
+	out := make([]byte, int(bodyOffset)+len(body))
+	out[0] = 0xbe
+	binary.BigEndian.PutUint32(out[1:5], 1)
+	binary.BigEndian.PutUint32(out[5:9], indexBytes)
+	binary.BigEndian.PutUint32(out[9:13], bodyBytes)
+	out[13] = 0xed
+	binary.BigEndian.PutUint32(out[14:18], 1)
+	binary.BigEndian.PutUint32(out[18:22], uint32(len(name)))
+	copy(out[22:], name)
+	at := 22 + len(name)
+	binary.BigEndian.PutUint32(out[at:at+4], bodyOffset)
+	binary.BigEndian.PutUint32(out[at+4:at+8], bodyBytes)
+	copy(out[bodyOffset:], body)
+	return out
+}
+
+func TestDarwinMCPFilePackageInspectAndExtractDispatch(t *testing.T) {
+	root := t.TempDir()
+	input := filepath.Join(root, "user-copy.wxapkg")
+	payload := []byte("fixture app-service bytes")
+	if err := os.WriteFile(input, tinyWxapkgFixture("app-service.js", payload), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Runtime: darwin.NewRuntime()}
+	inspected, err := s.Call(context.Background(), "decrypt_wxapkg", map[string]any{"action": "inspect", "input_path": input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspection := inspected.(wxapkgfile.Inspection)
+	if len(inspection.Packages) != 1 || inspection.Packages[0].EntryCount != 1 {
+		t.Fatalf("inspection=%+v", inspection)
+	}
+	out := filepath.Join(root, "new-extract")
+	extracted, err := s.Call(context.Background(), "decrypt_wxapkg", map[string]any{"action": "extract", "input_path": input, "out_dir": out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := extracted.(wxapkgfile.Extraction)
+	if result.Files != 1 || result.Packages[0].Encrypted || result.Restore == "" {
+		t.Fatalf("extraction result=%+v", result)
+	}
+	got, err := os.ReadFile(filepath.Join(out, "app-service.js"))
+	if err != nil || string(got) != string(payload) {
+		t.Fatalf("extracted content=%q err=%v", got, err)
+	}
+}
+
 func TestDarwinBoundaryRejectsWindowsLaunchAndRemoteCDP(t *testing.T) {
 	s := &Service{Runtime: darwin.NewRuntime()}
 	listingCalled := false
@@ -129,7 +182,7 @@ func TestDarwinBoundaryRejectsWindowsLaunchAndRemoteCDP(t *testing.T) {
 	if err != nil || searchInfo.(map[string]any)["online"] != false {
 		t.Fatalf("Mac search resource must accurately describe offline-only behavior: %#v %v", searchInfo, err)
 	}
-	if s.ToolAvailable("launch") || s.ToolAvailable("export_mini_program") || !s.ToolAvailable("cdp_connect") {
+	if s.ToolAvailable("launch") || s.ToolAvailable("export_mini_program") || !s.ToolAvailable("cdp_connect") || !s.ToolAvailable("decrypt_wxapkg") {
 		t.Fatal("unexpected macOS tool capability matrix")
 	}
 }

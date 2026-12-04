@@ -57,8 +57,7 @@ func TestFrozenCatalogAndLivePolicy(t *testing.T) {
 	}
 	for _, tool := range list.Tools {
 		if tool.Name == "search_mini_programs" {
-			// The source enum is capability-driven: without wx-search.exe the
-			// wechat option must not appear anywhere in the live schema.
+			// The source enum is capability-driven: unsupported online sources must not appear.
 			blob, _ := json.Marshal(tool.InputSchema)
 			var live map[string]any
 			if err := json.Unmarshal(blob, &live); err != nil {
@@ -72,10 +71,26 @@ func TestFrozenCatalogAndLivePolicy(t *testing.T) {
 					t.Fatalf("wechat source must be hidden when the sidecar is absent")
 				}
 			}
-			if c.OfflineSearchOnly() {
-				if len(enum) != 2 || enum[0] != "offline" || enum[1] != "local" || src["default"] != "offline" {
-					t.Fatalf("macOS search must expose only local sources: %#v", src)
-				}
+			if c.OfflineSearchOnly() && (len(enum) != 2 || enum[0] != "offline" || enum[1] != "local" || src["default"] != "offline") {
+				t.Fatalf("macOS search must expose only local sources: %#v", src)
+			}
+			continue
+		}
+		if c.OfflineSearchOnly() && tool.Name == "decrypt_wxapkg" {
+			blob, _ := json.Marshal(tool.InputSchema)
+			var live map[string]any
+			if err := json.Unmarshal(blob, &live); err != nil {
+				t.Fatalf("wxapkg schema: %v", err)
+			}
+			props, _ := live["properties"].(map[string]any)
+			action, _ := props["action"].(map[string]any)
+			enum, _ := action["enum"].([]any)
+			if len(enum) != 3 || enum[0] != "inspect" || enum[1] != "decrypt" || enum[2] != "extract" {
+				t.Fatalf("Mac wxapkg actions: %#v", action)
+			}
+			required, _ := live["required"].([]any)
+			if _, ok := props["input_path"]; !ok || live["additionalProperties"] != false || len(required) != 1 || required[0] != "input_path" {
+				t.Fatalf("Mac wxapkg inputs must be explicit and constrained: %#v", live)
 			}
 			continue
 		}

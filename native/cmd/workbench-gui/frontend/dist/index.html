@@ -212,6 +212,31 @@ body.mac-native #page-macos{display:block!important;overflow:auto}
           <pre class="schema" id="macDebugResult" style="margin-top:8px;max-height:180px;overflow:auto">未执行连接。</pre>
         </div>
         <div class="card">
+          <h2 class="cardTitle">本机副本：wxapkg 解密 / 解包</h2>
+          <p class="muted small">只处理你通过文件选择器指定的普通 .wxapkg 文件，或只含副本的目录（只读取顶层，不递归）。V1MMWX 解密需显式输入目标 AppID；解密副本仅暂存于私有临时文件并自动删除，除非选择“另存明文包”。解包仅提取索引中的原始字节，不执行，也不自动反编译源码。</p>
+          <div class="row">
+            <input class="grow" id="macPackageInput" placeholder="选择本机已有的 wxapkg 文件或副本目录">
+            <button id="macPackageChooseFile">选文件…</button>
+            <button id="macPackageChooseDirectory">选目录…</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <label class="muted small">仅加密包需要 AppID</label>
+            <input class="grow" id="macPackageAppID" placeholder="wx + 16 位小写十六进制 AppID（仅用于 V1MMWX）">
+            <button class="primary" id="macPackageInspect">检查索引</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <input class="grow" id="macPackageOutputParent" placeholder="解包输出父目录（需先选择）">
+            <button id="macPackageChooseOutputParent">选输出父目录…</button>
+            <input id="macPackageOutputName" value="wxapkg-extracted" aria-label="新解包目录名" style="width:180px">
+            <button id="macPackageExtract">安全解包</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button id="macPackageDecryptSave">仅解密并另存明文 wxapkg…</button>
+            <span class="muted small">只接受单个 V1MMWX 文件；不会覆盖已有输出。</span>
+          </div>
+          <pre class="schema" id="macPackageResult" style="margin-top:8px;max-height:260px;overflow:auto">尚未读取包文件。</pre>
+        </div>
+        <div class="card">
           <h2 class="cardTitle">当前能力与限制</h2>
           <div id="macCapabilities"></div>
         </div>
@@ -406,7 +431,7 @@ body.mac-native #page-macos{display:block!important;overflow:auto}
           <div class="row" style="gap:18px;align-items:flex-start">
             <div class="qrBox" id="aboutLogo" style="width:64px;height:64px;margin:0;flex:none"></div>
             <div class="grow">
-              <div class="row" style="gap:8px"><span class="aboutName">小程序工作台</span><span class="pill" id="versionPill">v1.0.8</span></div>
+              <div class="row" style="gap:8px"><span class="aboutName">小程序工作台</span><span class="pill" id="versionPill">v1.0.9</span></div>
               <div class="aboutMeta">开发者  Huo</div>
               <div class="aboutMeta">公众号  荧惑安全</div>
               <div class="aboutMeta">登录、独立启动、CDP 调试与离线解密的一体化工作台。</div>
@@ -957,6 +982,44 @@ async function bootstrapMac() {
     } catch (error) {
       $('macDebugState').textContent = '断开失败：' + error;
     }
+  });
+  const packageInput = $('macPackageInput');
+  const packageResult = $('macPackageResult');
+  $('macPackageChooseFile').addEventListener('click', async () => {
+    try { const path = await api.ChooseWxapkgFile(); if (path) packageInput.value = path; }
+    catch (error) { packageResult.textContent = '选择包文件失败：' + error; }
+  });
+  $('macPackageChooseDirectory').addEventListener('click', async () => {
+    try { const path = await api.ChooseWxapkgDirectory(); if (path) packageInput.value = path; }
+    catch (error) { packageResult.textContent = '选择包目录失败：' + error; }
+  });
+  $('macPackageChooseOutputParent').addEventListener('click', async () => {
+    try { const path = await api.ChooseWxapkgOutputParent(); if (path) $('macPackageOutputParent').value = path; }
+    catch (error) { packageResult.textContent = '选择输出父目录失败：' + error; }
+  });
+  $('macPackageInspect').addEventListener('click', async () => {
+    packageResult.textContent = '正在检查所选包副本…';
+    try {
+      const result = await api.InspectWxapkg(packageInput.value.trim(), $('macPackageAppID').value.trim());
+      packageResult.textContent = JSON.stringify(result, null, 2);
+    } catch (error) { packageResult.textContent = '检查失败：' + error; }
+  });
+  $('macPackageExtract').addEventListener('click', async () => {
+    packageResult.textContent = '正在安全提取…';
+    try {
+      const result = await api.ExtractWxapkg(packageInput.value.trim(), $('macPackageAppID').value.trim(),
+        $('macPackageOutputParent').value.trim(), $('macPackageOutputName').value.trim());
+      packageResult.textContent = JSON.stringify(result, null, 2);
+    } catch (error) { packageResult.textContent = '解包失败（不会覆盖既有输出）：' + error; }
+  });
+  $('macPackageDecryptSave').addEventListener('click', async () => {
+    try {
+      const output = await api.ChooseDecryptedWxapkgOutput(packageInput.value.trim());
+      if (!output) return;
+      packageResult.textContent = '正在验证并解密，明文包将写入新文件…';
+      const result = await api.DecryptWxapkgCopy(packageInput.value.trim(), $('macPackageAppID').value.trim(), output);
+      packageResult.textContent = JSON.stringify(result, null, 2);
+    } catch (error) { packageResult.textContent = '解密失败（输入与已有文件不会被覆盖）：' + error; }
   });
   document.querySelectorAll('.link').forEach(button => button.addEventListener('click', () => {
     try { api.OpenURL(button.dataset.url); } catch (_) { }

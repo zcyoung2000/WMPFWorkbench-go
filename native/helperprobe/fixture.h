@@ -14,6 +14,8 @@ uint32_t wmpf_fixture_xweb_version(void);
 int32_t wmpf_fixture_query_interface(void *self, const char *name, void *out);
 void wmpf_fixture_secondary_entry(void);
 void *wmpf_fixture_contract_object(void);
+void *wmpf_fixture_activity_root(void);
+void *wmpf_fixture_activity_not_ready_root(void);
 
 #ifdef __cplusplus
 }

@@ -4,6 +4,7 @@ set -euo pipefail
 ENGINE_PROBE=0
 FACTORY_PROBE=0
 CONTRACT_PROBE=0
+ACTIVITY_PROBE=0
 if [[ "$#" -eq 1 && "$1" == "--engine-dlopen-symbol-probe" ]]; then
   ENGINE_PROBE=1
 elif [[ "$#" -eq 1 && "$1" == "--engine-factory-probe" ]]; then
@@ -13,8 +14,13 @@ elif [[ "$#" -eq 1 && "$1" == "--engine-contract-probe" ]]; then
   ENGINE_PROBE=1
   FACTORY_PROBE=1
   CONTRACT_PROBE=1
+elif [[ "$#" -eq 1 && "$1" == "--engine-activity-probe" ]]; then
+  ENGINE_PROBE=1
+  FACTORY_PROBE=1
+  CONTRACT_PROBE=1
+  ACTIVITY_PROBE=1
 elif [[ "$#" -ne 0 ]]; then
-  echo "usage: $0 [--engine-dlopen-symbol-probe|--engine-factory-probe|--engine-contract-probe]" >&2
+  echo "usage: $0 [--engine-dlopen-symbol-probe|--engine-factory-probe|--engine-contract-probe|--engine-activity-probe]" >&2
   exit 2
 fi
 
@@ -68,9 +74,10 @@ if [[ "${WMPF_PROBE_DEBUG:-}" == "1" ]]; then cat "$PROFILE"; fi
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -dynamiclib -I "$ROOT" \
   -o "$LIB" "$ROOT/fixture.c"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" \
-  -o "$HOST" "$ROOT/host.c" "$ROOT/memory_probe.c" -ldl
+  -o "$HOST" "$ROOT/host.c" "$ROOT/memory_probe.c" "$ROOT/activity_probe.c" -ldl
 chmod 700 "$HOST"
-/usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$ENGINE_HOST" "$ROOT/engine_host.c" "$ROOT/memory_probe.c" -ldl
+/usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$ENGINE_HOST" \
+  "$ROOT/engine_host.c" "$ROOT/memory_probe.c" "$ROOT/activity_probe.c" -ldl
 chmod 700 "$ENGINE_HOST"
 
 if [[ -e "$FORBIDDEN" ]]; then echo "unexpected pre-existing outside marker" >&2; exit 1; fi
@@ -94,6 +101,7 @@ if [[ "$STATUS" -ne 0 ]]; then echo "sandbox fixture exited with status $STATUS"
 /usr/bin/grep -Fq 'fixture memory probe: object_readable=1 first_word_readable=1 target_read_only=1 target_same_image=1 table_slot_readable=1 table_slot_same_image=1 table_slot_read_only=1' "$SCRATCH/fixture-probe.log" || { echo "fixture pointer-region probe did not validate the read-only same-image target" >&2; exit 1; }
 /usr/bin/grep -Fq 'fixture contract: versions=1667/26333 primary_address_point=1 secondary_address_point=1 primary_entry=1 secondary_entry=1 metadata_minus8_zero=1 primary_read_only=1 secondary_read_only=1 metadata_read_only=1' "$SCRATCH/fixture-probe.log" || { echo "fixture address-point contract checks did not pass" >&2; exit 1; }
 /usr/bin/grep -Fq 'fixture QueryInterface null output: signed32=-1 unsigned32=4294967295' "$SCRATCH/fixture-probe.log" || { echo "fixture QueryInterface return-width check did not pass" >&2; exit 1; }
+/usr/bin/grep -Eq 'fixture activity: complete=1 role_distinct=1 not_ready_complete=0 bad_root_task_status=[^ ]+ boundary_task_status=[^ ]+ bounded_ms=[0-9]+$' "$SCRATCH/fixture-probe.log" || { echo "fixture activity snapshot checks did not pass" >&2; exit 1; }
 /usr/bin/grep -Eq '^outside_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox failed to deny writes outside worker" >&2; exit 1; }
 /usr/bin/grep -Eq '^network_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox failed to deny loopback network socket activity" >&2; exit 1; }
 /usr/bin/grep -Eq '^home_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox failed to deny access to the current user's HOME" >&2; exit 1; }
@@ -101,6 +109,7 @@ echo "PASS: self-owned fixture constructor ran only in disposable sandbox"
 echo "PASS: known self-owned C ABI call returned 42"
 echo "PASS: fixture validates argument errors, overflow, alignment, region bounds, and read/write permissions"
 echo "PASS: fixture validates primary/secondary address points, version leaves, QueryInterface null-output rejection, and 32-bit return width"
+echo "PASS: fixture validates bounded activity snapshots, role distinction, missing fields, and boundary rejection"
 echo "PASS: write outside private worker was denied"
 echo "PASS: loopback network socket was denied"
 echo "PASS: HOME read access was denied without changing HOME"
@@ -142,7 +151,14 @@ if [[ "$ENGINE_PROBE" -eq 1 ]]; then
   fi
   set +e
   if [[ "$FACTORY_PROBE" -eq 1 ]]; then
-    /usr/bin/sandbox-exec -f "$PROFILE" "$ENGINE_HOST" "$([[ "$CONTRACT_PROBE" -eq 1 ]] && echo --contract-probe || echo --call-browsing-factory)" >"$ENGINE_REPORT" 2>&1 &
+    if [[ "$ACTIVITY_PROBE" -eq 1 ]]; then
+      ENGINE_MODE="--activity-probe"
+    elif [[ "$CONTRACT_PROBE" -eq 1 ]]; then
+      ENGINE_MODE="--contract-probe"
+    else
+      ENGINE_MODE="--call-browsing-factory"
+    fi
+    /usr/bin/sandbox-exec -f "$PROFILE" "$ENGINE_HOST" "$ENGINE_MODE" >"$ENGINE_REPORT" 2>&1 &
   else
     /usr/bin/sandbox-exec -f "$PROFILE" "$ENGINE_HOST" >"$ENGINE_REPORT" 2>&1 &
   fi
@@ -174,6 +190,14 @@ if [[ "$ENGINE_PROBE" -eq 1 ]]; then
       /usr/bin/grep -Fq 'query_interface_null_out=returned; signed32=-1; unsigned32=4294967295; x1_name=IAppletManagerV3; x2_is_null=1' "$ENGINE_REPORT" || { echo "QueryInterface null-output rejection contract failed" >&2; exit 1; }
       /usr/bin/grep -Fq 'query_interface_null_out_contract=verified;' "$ENGINE_REPORT" || { echo "QueryInterface contract verification marker missing" >&2; exit 1; }
       echo "PASS: version leaves and QueryInterface null-output contract verified without business initialization"
+      if [[ "$ACTIVITY_PROBE" -eq 1 ]]; then
+        /usr/bin/grep -Fq 'activity_probe_result=' "$ENGINE_REPORT" || { echo "activity probe result marker missing" >&2; exit 1; }
+        if /usr/bin/grep -Fq 'activity_probe_result=observed;' "$ENGINE_REPORT"; then
+          echo "PASS: bounded factory activity markers observed without Core/handler/TLS calls"
+        else
+          echo "PASS: bounded factory activity window completed with activity markers unobserved"
+        fi
+      fi
     else
       echo "PASS: version-pinned factory address points and primary method prefix verified without invocation"
     fi

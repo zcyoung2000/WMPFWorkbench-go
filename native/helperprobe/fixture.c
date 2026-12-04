@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,4 +112,152 @@ uint32_t wmpf_fixture_xweb_version(void) { return UINT32_C(26333); }
 
 void *wmpf_fixture_contract_object(void) {
     return (void *)&fixture_contract_object;
+}
+
+typedef struct {
+    uintptr_t vtable;
+    uint8_t padding_08_98[0x90];
+    uint64_t thread_id;
+    uint8_t padding_a0_c8[0x28];
+    uintptr_t delegate;
+} FixtureActivityThread;
+
+typedef struct {
+    uintptr_t vtable;
+    uintptr_t manager;
+} FixtureActivityDelegate;
+
+typedef struct {
+    uintptr_t vtable;
+    uint8_t padding_08_30[0x28];
+    uintptr_t controller;
+} FixtureActivityManager;
+
+typedef struct {
+    uintptr_t vtable;
+    uint8_t padding_08_180[0x178];
+    uint8_t bound;
+    uint8_t padding_181_1a0[0x1f];
+    uintptr_t handle;
+    uint8_t padding_1a8_210[0x68];
+    uintptr_t runner;
+} FixtureActivityController;
+
+typedef struct {
+    uintptr_t vtable;
+} FixtureActivityRunner;
+
+typedef struct {
+    uintptr_t runner;
+} FixtureActivityHandle;
+
+typedef struct {
+    uintptr_t primary_address_point;
+    uintptr_t secondary_address_point;
+    uint8_t padding_10_20[0x10];
+    uintptr_t task_thread;
+    uintptr_t runner;
+    uintptr_t mojo_thread;
+    uintptr_t tail_object;
+} FixtureActivityRoot;
+
+_Static_assert(offsetof(FixtureActivityThread, thread_id) == 0x98,
+               "fixture task thread ID offset");
+_Static_assert(offsetof(FixtureActivityThread, delegate) == 0xc8,
+               "fixture task delegate offset");
+_Static_assert(offsetof(FixtureActivityDelegate, manager) == 0x8,
+               "fixture delegate manager offset");
+_Static_assert(offsetof(FixtureActivityManager, controller) == 0x30,
+               "fixture manager controller offset");
+_Static_assert(offsetof(FixtureActivityController, bound) == 0x180,
+               "fixture controller bound offset");
+_Static_assert(offsetof(FixtureActivityController, handle) == 0x1a0,
+               "fixture controller handle offset");
+_Static_assert(offsetof(FixtureActivityController, runner) == 0x210,
+               "fixture controller runner offset");
+_Static_assert(offsetof(FixtureActivityRoot, task_thread) == 0x20,
+               "fixture root task offset");
+_Static_assert(offsetof(FixtureActivityRoot, runner) == 0x28,
+               "fixture root runner offset");
+_Static_assert(offsetof(FixtureActivityRoot, mojo_thread) == 0x30,
+               "fixture root mojo offset");
+_Static_assert(offsetof(FixtureActivityRoot, tail_object) == 0x38,
+               "fixture root tail offset");
+
+static FixtureActivityThread fixture_activity_task_thread;
+static FixtureActivityThread fixture_activity_mojo_thread;
+static FixtureActivityDelegate fixture_activity_delegate;
+static FixtureActivityManager fixture_activity_manager;
+static FixtureActivityController fixture_activity_controller;
+static FixtureActivityRunner fixture_activity_runner;
+static FixtureActivityHandle fixture_activity_handle;
+static uint32_t fixture_activity_tail = 1;
+
+static FixtureActivityThread fixture_activity_not_ready_task_thread = {
+    .vtable = (uintptr_t)&fixture_vtable_group[0],
+    .thread_id = 0,
+    .delegate = 0,
+};
+
+static const FixtureActivityRoot fixture_activity_root = {
+    .primary_address_point = (uintptr_t)&fixture_vtable_group[0],
+    .secondary_address_point = (uintptr_t)&fixture_vtable_group[4],
+    .task_thread = (uintptr_t)&fixture_activity_task_thread,
+    .runner = (uintptr_t)&fixture_activity_runner,
+    .mojo_thread = (uintptr_t)&fixture_activity_mojo_thread,
+    .tail_object = (uintptr_t)&fixture_activity_tail,
+};
+
+static const FixtureActivityRoot fixture_activity_not_ready_root = {
+    .primary_address_point = (uintptr_t)&fixture_vtable_group[0],
+    .secondary_address_point = (uintptr_t)&fixture_vtable_group[4],
+    .task_thread = (uintptr_t)&fixture_activity_not_ready_task_thread,
+    .runner = 0,
+    .mojo_thread = 0,
+    .tail_object = 0,
+};
+
+static FixtureActivityThread fixture_activity_task_thread = {
+    .vtable = (uintptr_t)&fixture_vtable_group[0],
+    .thread_id = UINT64_C(0x1111222233334444),
+    .delegate = (uintptr_t)&fixture_activity_delegate,
+};
+
+static FixtureActivityThread fixture_activity_mojo_thread = {
+    .vtable = (uintptr_t)&fixture_vtable_group[0],
+    .thread_id = UINT64_C(0x5555666677778888),
+    .delegate = 0,
+};
+
+static FixtureActivityDelegate fixture_activity_delegate = {
+    .vtable = (uintptr_t)&fixture_vtable_group[0],
+    .manager = (uintptr_t)&fixture_activity_manager,
+};
+
+static FixtureActivityManager fixture_activity_manager = {
+    .vtable = (uintptr_t)&fixture_vtable_group[0],
+    .controller = (uintptr_t)&fixture_activity_controller,
+};
+
+static FixtureActivityController fixture_activity_controller = {
+    .vtable = (uintptr_t)&fixture_vtable_group[0],
+    .bound = 1,
+    .handle = (uintptr_t)&fixture_activity_handle,
+    .runner = (uintptr_t)&fixture_activity_runner,
+};
+
+static FixtureActivityRunner fixture_activity_runner = {
+    .vtable = (uintptr_t)&fixture_vtable_group[0],
+};
+
+static FixtureActivityHandle fixture_activity_handle = {
+    .runner = (uintptr_t)&fixture_activity_runner,
+};
+
+void *wmpf_fixture_activity_root(void) {
+    return (void *)&fixture_activity_root;
+}
+
+void *wmpf_fixture_activity_not_ready_root(void) {
+    return (void *)&fixture_activity_not_ready_root;
 }

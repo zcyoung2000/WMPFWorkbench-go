@@ -1,4 +1,5 @@
 #include "fixture.h"
+#include "activity_probe.h"
 #include "memory_probe.h"
 #include <dlfcn.h>
 #include <errno.h>
@@ -11,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 
 static int validate_probe_rejections(void) {
     vm_prot_t protection = 0;
@@ -254,6 +256,107 @@ static int validate_fixture_contract(void *handle, void *reference_symbol) {
     return query_result == INT32_C(-1);
 }
 
+static uint64_t monotonic_nanoseconds(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        return 0;
+    }
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) +
+           (uint64_t)now.tv_nsec;
+}
+
+static int validate_fixture_activity(void *handle, void *reference_symbol) {
+    void *(*get_root)(void);
+    void *(*get_not_ready_root)(void);
+    Dl_info reference_image;
+    WmpfActivitySnapshot good;
+    WmpfActivitySnapshot not_ready;
+    WmpfActivitySnapshot bad_root;
+    WmpfActivitySnapshot boundary;
+    uint64_t started;
+    uint64_t finished;
+    uint64_t bounded_ms;
+    const size_t page_size = (size_t)vm_page_size;
+    char *page = NULL;
+
+    dlerror();
+    *(void **)(&get_root) = dlsym(handle, "wmpf_fixture_activity_root");
+    if (get_root == NULL || dlerror() != NULL) {
+        fprintf(stderr, "fixture activity symbol lookup failed: ready root\n");
+        return 0;
+    }
+    dlerror();
+    *(void **)(&get_not_ready_root) = dlsym(handle,
+                                             "wmpf_fixture_activity_not_ready_root");
+    if (get_not_ready_root == NULL || dlerror() != NULL) {
+        fprintf(stderr, "fixture activity symbol lookup failed: not-ready root\n");
+        return 0;
+    }
+    if (reference_symbol == NULL || dladdr(reference_symbol, &reference_image) == 0 ||
+        reference_image.dli_fbase == NULL) {
+        fprintf(stderr, "fixture activity reference image lookup failed\n");
+        return 0;
+    }
+
+    if (!wmpf_capture_activity_snapshot(get_root(), reference_symbol,
+                                        &reference_image, UINT64_C(0x999999), &good) ||
+        !wmpf_capture_activity_snapshot(get_not_ready_root(), reference_symbol,
+                                        &reference_image, UINT64_C(0x999999), &not_ready) ||
+        !wmpf_capture_activity_snapshot((void *)(uintptr_t)1, reference_symbol,
+                                        &reference_image, UINT64_C(0x999999), &bad_root)) {
+        fprintf(stderr, "fixture activity snapshot call failed\n");
+        return 0;
+    }
+    good.attempt = 1;
+    good.elapsed_ms = 1;
+    not_ready.attempt = 1;
+    not_ready.elapsed_ms = 1;
+    bad_root.attempt = 1;
+    bad_root.elapsed_ms = 1;
+
+    started = monotonic_nanoseconds();
+    if (!wmpf_capture_activity_snapshot((void *)(uintptr_t)1, reference_symbol,
+                                        &reference_image, UINT64_C(0x999999), &bad_root)) {
+        fprintf(stderr, "fixture activity bad-root retry failed\n");
+        return 0;
+    }
+    finished = monotonic_nanoseconds();
+    bounded_ms = finished >= started ? (finished - started) / UINT64_C(1000000) : UINT64_MAX;
+
+    if (page_size < sizeof(uintptr_t) || page_size > SIZE_MAX / 2) {
+        fprintf(stderr, "fixture activity invalid page size: %zu\n", page_size);
+        return 0;
+    }
+    page = mmap(NULL, page_size, PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (page == MAP_FAILED) {
+        fprintf(stderr, "fixture activity boundary mmap failed: errno=%d\n", errno);
+        return 0;
+    }
+    if (!wmpf_capture_activity_snapshot(page + page_size - sizeof(uintptr_t),
+                                         reference_symbol, &reference_image,
+                                         UINT64_C(0x999999), &boundary)) {
+        (void)munmap(page, page_size);
+        fprintf(stderr, "fixture activity boundary snapshot call failed\n");
+        return 0;
+    }
+    (void)munmap(page, page_size);
+
+    const int good_complete = wmpf_activity_snapshot_complete(&good);
+    const int not_ready_complete = wmpf_activity_snapshot_complete(&not_ready);
+    const int bad_root_rejected = bad_root.root_task_status != KERN_SUCCESS;
+    const int boundary_rejected = boundary.root_task_status != KERN_SUCCESS;
+    const int role_distinct = good.task_thread_differs_from_helper &&
+                              good.mojo_thread_differs_from_helper &&
+                              good.task_and_mojo_roles_distinct;
+    printf("fixture activity: complete=%d role_distinct=%d not_ready_complete=%d "
+           "bad_root_task_status=%d boundary_task_status=%d bounded_ms=%" PRIu64 "\n",
+           good_complete, role_distinct, not_ready_complete,
+           bad_root.root_task_status, boundary.root_task_status, bounded_ms);
+    return good_complete && role_distinct && !not_ready_complete &&
+           bad_root_rejected && boundary_rejected && bounded_ms < 100;
+}
+
 int main(int argc, char **argv) {
     char executable[PATH_MAX];
     char library[PATH_MAX];
@@ -368,6 +471,12 @@ int main(int argc, char **argv) {
         return 10;
     }
     puts("fixture validates primary/secondary address points, version leaves, QueryInterface null-output rejection, and 32-bit return width");
+    if (!validate_fixture_activity(handle, (void *)add)) {
+        fprintf(stderr, "self-owned activity fixture probe failed\n");
+        dlclose(handle);
+        return 11;
+    }
+    puts("fixture validates bounded activity snapshots, role distinction, missing fields, and boundary rejection");
     if (marker == NULL || report == NULL) {
         fprintf(stderr, "fixture isolation paths are not configured\n");
         dlclose(handle);

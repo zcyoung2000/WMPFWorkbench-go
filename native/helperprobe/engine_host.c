@@ -1,11 +1,14 @@
+#include "activity_probe.h"
 #include <dlfcn.h>
 #include "memory_probe.h"
 #include <inttypes.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 static const char engine_path[] =
@@ -133,11 +136,80 @@ static int verify_primary_method_prefix(const uintptr_t *methods, size_t count,
     return 1;
 }
 
+static uint64_t activity_monotonic_nanoseconds(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        return 0;
+    }
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) +
+           (uint64_t)now.tv_nsec;
+}
+
+static int run_activity_probe(void *root, void *factory_symbol,
+                              const Dl_info *factory_image) {
+    uint64_t helper_main_thread_id = 0;
+    const int thread_id_status = pthread_threadid_np(NULL, &helper_main_thread_id);
+    const uint64_t timeout_ns = UINT64_C(5000000000);
+    const uint64_t retry_ns = UINT64_C(10000000);
+    const uint64_t started = activity_monotonic_nanoseconds();
+    uint64_t attempt = 0;
+    WmpfActivitySnapshot last_snapshot;
+    memset(&last_snapshot, 0, sizeof(last_snapshot));
+    last_snapshot.helper_main_thread_id = helper_main_thread_id;
+
+    printf("activity_probe_window_ms=5000 retry_interval_ms=10 snapshot_non_atomic=1 "
+           "helper_main_thread_status=%d helper_main_thread_id=%" PRIu64 "\n",
+           thread_id_status, helper_main_thread_id);
+    puts("activity_probe_scope=factory_object_graph_only; no Core/QI-success/FlueMain/private-method/handler/TLS call");
+
+    for (;;) {
+        const uint64_t now = activity_monotonic_nanoseconds();
+        const uint64_t elapsed = now >= started ? now - started : 0;
+        if (elapsed > timeout_ns) {
+            break;
+        }
+        memset(&last_snapshot, 0, sizeof(last_snapshot));
+        if (!wmpf_capture_activity_snapshot(root, factory_symbol, factory_image,
+                                            helper_main_thread_id,
+                                            &last_snapshot)) {
+            fprintf(stderr, "activity_probe_error=snapshot_capture_failed\n");
+            return 1;
+        }
+        attempt++;
+        last_snapshot.attempt = attempt;
+        last_snapshot.elapsed_ms = elapsed / UINT64_C(1000000);
+        if (wmpf_activity_snapshot_complete(&last_snapshot)) {
+            wmpf_print_activity_snapshot(&last_snapshot);
+            puts("activity_probe_result=observed; bounded snapshot markers were simultaneously present at one non-atomic sample");
+            return 0;
+        }
+        if (elapsed + retry_ns > timeout_ns) {
+            break;
+        }
+        struct timespec retry = {
+            .tv_sec = 0,
+            .tv_nsec = (long)retry_ns,
+        };
+        (void)nanosleep(&retry, NULL);
+    }
+
+    last_snapshot.attempt = attempt;
+    const uint64_t finished = activity_monotonic_nanoseconds();
+    last_snapshot.elapsed_ms = finished >= started
+                                   ? (finished - started) / UINT64_C(1000000)
+                                   : 5000;
+    wmpf_print_activity_snapshot(&last_snapshot);
+    printf("activity_probe_result=unobserved; reason=timeout_or_incomplete; attempts=%" PRIu64
+           "; timeout_ms=5000; no_lifecycle_conclusion=1\n", attempt);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     int call_factory = 0;
     int contract_probe = 0;
+    int activity_probe = 0;
     if (argc > 2 || (argc == 2 && argv[1][0] != '-')) {
-        fprintf(stderr, "usage: engine-host [--call-browsing-factory|--contract-probe]\n");
+        fprintf(stderr, "usage: engine-host [--call-browsing-factory|--contract-probe|--activity-probe]\n");
         return 2;
     }
     if (argc == 2) {
@@ -146,8 +218,12 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[1], "--contract-probe") == 0) {
             call_factory = 1;
             contract_probe = 1;
+        } else if (strcmp(argv[1], "--activity-probe") == 0) {
+            call_factory = 1;
+            contract_probe = 1;
+            activity_probe = 1;
         } else {
-            fprintf(stderr, "usage: engine-host [--call-browsing-factory|--contract-probe]\n");
+            fprintf(stderr, "usage: engine-host [--call-browsing-factory|--contract-probe|--activity-probe]\n");
             return 2;
         }
     }
@@ -347,5 +423,8 @@ int main(int argc, char **argv) {
     }
 
     puts("factory address-point metadata verified; no unknown object method invoked");
+    if (activity_probe && run_activity_probe(result, factory_symbol, &factory_image) != 0) {
+        return 14;
+    }
     return 0;
 }

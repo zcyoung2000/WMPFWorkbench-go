@@ -154,6 +154,10 @@ static int run_activity_probe(void *root, void *factory_symbol,
     const uint64_t started = activity_monotonic_nanoseconds();
     uint64_t attempt = 0;
     WmpfActivitySnapshot last_snapshot;
+    if (started == 0) {
+        fprintf(stderr, "activity_probe_error=monotonic_clock_unavailable\n");
+        return 1;
+    }
     memset(&last_snapshot, 0, sizeof(last_snapshot));
     last_snapshot.helper_main_thread_id = helper_main_thread_id;
 
@@ -164,6 +168,10 @@ static int run_activity_probe(void *root, void *factory_symbol,
 
     for (;;) {
         const uint64_t now = activity_monotonic_nanoseconds();
+        if (now == 0) {
+            fprintf(stderr, "activity_probe_error=monotonic_clock_unavailable\n");
+            return 1;
+        }
         const uint64_t elapsed = now >= started ? now - started : 0;
         if (elapsed > timeout_ns) {
             break;

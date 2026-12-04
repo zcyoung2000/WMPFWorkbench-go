@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,9 +31,9 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"wmpfworkbench/contract"
 	"wmpfworkbench/internal/app"
-	"wmpfworkbench/internal/bundle"
 	"wmpfworkbench/internal/config"
 	"wmpfworkbench/internal/core"
+	"wmpfworkbench/internal/darwin"
 	"wmpfworkbench/internal/dumpclient"
 	"wmpfworkbench/internal/hostruntime"
 )
@@ -43,7 +44,7 @@ var assets embed.FS
 //go:embed assets/app_icon.jpg
 var iconData []byte
 
-const appVersion = "1.0.7"
+const appVersion = "1.0.8"
 
 // Repeated log lines are suppressed for this window after their timestamp is
 // removed; the 5s UI poller otherwise turns one failure into hundreds of rows.
@@ -83,7 +84,21 @@ func (b *Backend) Startup(ctx context.Context) {
 	// The HTTP MCP endpoint in the clipboard config must actually listen, or
 	// clients report "fetch failed"; the GUI therefore owns its lifecycle.
 	if values, err := b.svc.Config.Read(); err == nil && values["mcp_enabled"] != false {
-		b.startMCP()
+		bind := config.String(values, "mcp_bind")
+		if goruntime.GOOS != "darwin" || bind == "" || bind == "127.0.0.1" {
+			b.startMCP()
+		} else {
+			b.logf("为避免意外暴露网络，macOS 不会自动启动非 loopback MCP 监听（当前配置：%s）", bind)
+		}
+	}
+	if goruntime.GOOS == "darwin" {
+		env := darwin.Discover()
+		if env.WeChat.Installed {
+			b.logf("已发现 WeChat.app %s，AppEx %s (%s)；仅检查公开 bundle 元数据", env.WeChat.Version, env.WeChat.AppExVersion, env.WeChat.AppExBuild)
+		} else {
+			b.logf("未发现 WeChat.app；可在 macOS 原生页查看路径设置")
+		}
+		return
 	}
 	go func() {
 		if err := b.svc.LoginEnsure(ctx); err != nil {
@@ -716,6 +731,9 @@ func (b *Backend) SearchBlocking(keyword, source string, limit int) (any, error)
 
 // SearchCapabilities tells the UI which search backends are usable right now.
 func (b *Backend) SearchCapabilities() map[string]any {
+	if b.svc.OfflineSearchOnly() {
+		return map[string]any{"wechat": false, "sources": []any{map[string]any{"value": "offline", "label": "离线索引", "available": true}}}
+	}
 	wechat := b.svc.WechatSearchAvailable()
 	sources := []any{
 		map[string]any{"value": "yyb", "label": "应用宝", "available": true},
@@ -727,7 +745,64 @@ func (b *Backend) SearchCapabilities() map[string]any {
 	return map[string]any{"wechat": wechat, "sources": sources}
 }
 
+func (b *Backend) Platform() string { return goruntime.GOOS }
+
+func (b *Backend) MacEnvironment() darwin.Environment { return darwin.Discover() }
+
+func (b *Backend) MacCapabilities() []darwin.Capability { return darwin.NewRuntime().Capabilities() }
+
+func (b *Backend) OpenWeChat() error {
+	if goruntime.GOOS != "darwin" {
+		return fmt.Errorf("此操作仅支持 macOS")
+	}
+	ctx := b.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := darwin.OpenWeChat(ctx); err != nil {
+		b.logErr("打开微信", err, "只激活已发现的正常应用")
+		return err
+	}
+	b.logf("已请求 macOS 激活正常微信客户端；工作台不会结束或改动微信进程")
+	return nil
+}
+
+func (b *Backend) ConnectDebugEndpoint(endpoint string) (any, error) {
+	if goruntime.GOOS != "darwin" {
+		return nil, fmt.Errorf("此连接入口仅用于 macOS 本机 DevTools")
+	}
+	if err := darwin.ValidateLoopbackEndpoint(endpoint); err != nil {
+		return nil, err
+	}
+	ctx := b.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	result, err := b.svc.Call(ctx, "cdp_connect", map[string]any{"base": endpoint})
+	if err != nil {
+		b.logErr("连接本机调试端点", err, endpoint)
+		return nil, err
+	}
+	if row, ok := result.(map[string]any); ok && row["ok"] == true {
+		b.logf("已连接用户提供的本机 DevTools 端点；这不代表业务首屏或完整 Network 能力已验收")
+	}
+	return result, nil
+}
+
+func (b *Backend) DebugConnectionStatus() map[string]any { return b.svc.ConnectionStatus() }
+
+func (b *Backend) DisconnectDebugger() map[string]any {
+	result := b.svc.DisconnectCDP()
+	b.logf("已断开工作台创建的调试 WebSocket；未停止微信或目标进程")
+	return result
+}
+
 func (b *Backend) Launch(appid, entry string, seconds int, hide bool) (any, error) {
+	if goruntime.GOOS == "darwin" {
+		return nil, fmt.Errorf("macOS 版当前不启用 Windows Runtime 启动链；请先在正常微信中手动打开目标")
+	}
 	if _, err := b.svc.Config.Update(b.ctx, map[string]any{"hide_miniapp_window": hide}); err != nil {
 		b.logErr("保存窗口设置", err, "")
 		return nil, err
@@ -809,6 +884,9 @@ func (b *Backend) Tools() []ToolView {
 	}
 	out := make([]ToolView, 0, len(tools))
 	for _, tool := range tools {
+		if !b.svc.ToolAvailable(tool.Name) {
+			continue
+		}
 		out = append(out, ToolView{Name: tool.Name, Group: toolGroup(tool.Name), Description: tool.Description, Enabled: b.svc.Config.Enabled(tool.Name), Schema: tool.InputSchema})
 	}
 	return out
@@ -1206,17 +1284,15 @@ func main() {
 		os.Exit(1)
 	}
 	bundleErr := ""
-	if helpers, err := bundle.Ensure(p.Data); err != nil {
+	if err := applyPlatformBundle(p.Data); err != nil {
 		bundleErr = err.Error()
 		fmt.Fprintln(os.Stderr, "释放内置组件失败:", err)
-	} else {
-		bundle.Apply(helpers)
 	}
 	svc := core.New(p)
 	if *cfgPath != "" {
 		svc.Config = config.New(*cfgPath)
 		svc.Account.Config = svc.Config
-		svc.Runtime = hostruntime.New(p, svc.Config, svc.Account)
+		svc.Runtime = core.NewPlatformRuntime(p, svc.Config, svc.Account)
 	}
 	defer svc.Close()
 	backend := &Backend{svc: svc, cfgPath: *cfgPath, bundleError: bundleErr}
@@ -1251,6 +1327,7 @@ func main() {
 		},
 	})
 	if err != nil {
+		fmt.Fprintln(os.Stderr, "启动桌面窗口失败:", err)
 		os.Exit(1)
 	}
 }

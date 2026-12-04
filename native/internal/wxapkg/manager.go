@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -64,7 +65,9 @@ func New(p app.Paths, tool string) *Manager {
 		process.Hide(cmd)
 		return cmd
 	}
-	m.prune()
+	if runtime.GOOS != "darwin" {
+		m.prune()
+	}
 	return m
 }
 func (m *Manager) stateDir() string { return filepath.Join(m.Paths.Data, "desktop", "decrypt") }

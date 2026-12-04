@@ -33,6 +33,9 @@ func TestSessionWebsocketResponsesEventsAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !s.IsConnected() {
+		t.Fatal("fresh CDP session should report connected")
+	}
 	raw, err := s.Send(context.Background(), "Runtime.evaluate", map[string]any{"expression": "6*7"}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +50,9 @@ func TestSessionWebsocketResponsesEventsAndClose(t *testing.T) {
 		t.Fatal(page)
 	}
 	s.Close()
+	if s.IsConnected() {
+		t.Fatal("closed CDP session still reports connected")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if _, err = s.Send(ctx, "Runtime.evaluate", nil, ""); err == nil {

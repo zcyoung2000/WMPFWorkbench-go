@@ -177,8 +177,10 @@ func TestReplaceIncompatibleSidecarSafety(t *testing.T) {
 func TestEnsureIncompatibleReportsOldProcess(t *testing.T) {
 	oldInspect := inspectListener
 	defer func() { inspectListener = oldInspect }()
+	managed := filepath.Join(t.TempDir(), "workbench", "data")
+	oldSidecar := filepath.Join(managed, "bin", "wxapkg-dump.exe")
 	inspectListener = func(port int) (listenerProcess, error) {
-		return listenerProcess{PID: 4321, Path: `C:\workbench\data\bin\wxapkg-dump.exe`}, nil
+		return listenerProcess{PID: 4321, Path: oldSidecar}, nil
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -191,7 +193,7 @@ func TestEnsureIncompatibleReportsOldProcess(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(Options{BaseURL: srv.URL, AutoStart: false, ManagedDir: `C:\workbench\data`})
+	c := New(Options{BaseURL: srv.URL, AutoStart: false, ManagedDir: managed})
 	err := c.Ensure(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "旧版 wxapkg-dump") ||
 		!strings.Contains(err.Error(), "PID 4321") {

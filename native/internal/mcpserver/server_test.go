@@ -41,8 +41,14 @@ func TestFrozenCatalogAndLivePolicy(t *testing.T) {
 	if catErr != nil {
 		t.Fatal(catErr)
 	}
-	if err != nil || len(list.Tools) != len(catalog) {
-		t.Fatalf("tools: %+v %v", list, err)
+	availableTools := 0
+	for _, tool := range catalog {
+		if c.ToolAvailable(tool.Name) {
+			availableTools++
+		}
+	}
+	if err != nil || len(list.Tools) != availableTools {
+		t.Fatalf("tools: %d available, got %+v (%v)", availableTools, list, err)
 	}
 	frozen, _, _ := contract.Catalog()
 	schemas := map[string]json.RawMessage{}
@@ -66,6 +72,11 @@ func TestFrozenCatalogAndLivePolicy(t *testing.T) {
 					t.Fatalf("wechat source must be hidden when the sidecar is absent")
 				}
 			}
+			if c.OfflineSearchOnly() {
+				if len(enum) != 2 || enum[0] != "offline" || enum[1] != "local" || src["default"] != "offline" {
+					t.Fatalf("macOS search must expose only local sources: %#v", src)
+				}
+			}
 			continue
 		}
 		got, _ := json.Marshal(tool.InputSchema)
@@ -80,16 +91,34 @@ func TestFrozenCatalogAndLivePolicy(t *testing.T) {
 	}
 	resources, err := cs.ListResources(ctx, nil)
 	_, catalogResources, _ := contract.Catalog()
-	if err != nil || len(resources.Resources) != len(catalogResources) {
-		t.Fatalf("resources: %+v %v", resources, err)
+	availableResources := 0
+	for _, resource := range catalogResources {
+		if c.ResourceAvailable(resource.URI) {
+			availableResources++
+		}
 	}
-	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "index", Arguments: map[string]any{"action": "stats"}})
-	if err != nil || result.IsError {
-		t.Fatalf("index %+v %v", result, err)
+	if err != nil || len(resources.Resources) != availableResources {
+		t.Fatalf("resources: expected %d, got %+v %v", availableResources, resources, err)
+	}
+	var result *mcp.CallToolResult
+	if c.ToolAvailable("index") {
+		result, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "index", Arguments: map[string]any{"action": "stats"}})
+		if err != nil || result.IsError {
+			t.Fatalf("index %+v %v", result, err)
+		}
+	} else {
+		result, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "index"})
+		if err == nil && !result.IsError {
+			t.Fatal("platform-unavailable tool was callable")
+		}
 	}
 	c.Config.Update(ctx, map[string]any{"disabled_tools": []string{"index"}})
 	list, err = cs.ListTools(ctx, nil)
-	if err != nil || len(list.Tools) != len(catalog)-1 {
+	expectedAfterDisable := availableTools
+	if c.ToolAvailable("index") {
+		expectedAfterDisable--
+	}
+	if err != nil || len(list.Tools) != expectedAfterDisable {
 		t.Fatalf("policy list %+v %v", list, err)
 	}
 	result, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "index"})

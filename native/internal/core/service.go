@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -27,10 +29,10 @@ import (
 	"wmpfworkbench/internal/hostruntime"
 	"wmpfworkbench/internal/launch"
 	"wmpfworkbench/internal/loginsvc"
-	"wmpfworkbench/internal/netlog"
 	"wmpfworkbench/internal/netdb"
-	"wmpfworkbench/internal/wechat"
+	"wmpfworkbench/internal/netlog"
 	"wmpfworkbench/internal/source"
+	"wmpfworkbench/internal/wechat"
 	"wmpfworkbench/internal/wxapkg"
 )
 
@@ -437,6 +439,10 @@ type Service struct {
 	maintStop   chan struct{}
 }
 
+func NewPlatformRuntime(p app.Paths, cfg *config.Store, a *account.Client) Runtime {
+	return newPlatformRuntime(p, cfg, a)
+}
+
 func New(p app.Paths) *Service {
 	path := os.Getenv("WMPF_CONSOLE_CONFIG")
 	if path == "" {
@@ -454,7 +460,9 @@ func New(p app.Paths) *Service {
 	if os.Getenv("WXAPKG_REMOTE_HOME") == "" {
 		_ = os.Setenv("WXAPKG_REMOTE_HOME", remoteHome)
 	}
-	_ = account.MigrateDumpRemoteHome(remoteHome)
+	if runtime.GOOS != "darwin" {
+		_ = account.MigrateDumpRemoteHome(remoteHome)
+	}
 	a := account.New(cfg)
 	tool := filepath.Join(p.Root, "build", "wxapkg-offline.exe")
 	if v := os.Getenv("WMPF_WXAPKG_TOOL"); v != "" {
@@ -470,46 +478,50 @@ func New(p app.Paths) *Service {
 	if workspace == "" {
 		workspace = filepath.Join(p.Data, "desktop", "workspace")
 	}
-	_ = os.MkdirAll(workspace, 0700)
+	if runtime.GOOS != "darwin" {
+		_ = os.MkdirAll(workspace, 0700)
+	}
 	dump := dumpclient.New(dumpclient.Options{
 		BaseURL:    fmt.Sprintf("http://127.0.0.1:%d", dumpPort),
 		ExePath:    config.String(cv, "dump_exe"),
 		Workspace:  workspace,
 		RemoteHome: remoteHome,
 		AdminKey:   config.String(cv, "dump_admin_key"),
-		AutoStart:  true,
+		AutoStart:  runtime.GOOS == "windows",
 		ManagedDir: filepath.Join(p.Data, "bin"),
 	})
 	launchClient := launch.New(a)
-	runtimeManager := hostruntime.New(p, cfg, a)
+	runtimeManager := newPlatformRuntime(p, cfg, a)
 	svc := &Service{Paths: p, Config: cfg, Account: a, Local: catalog.NewLocal(p), Online: catalog.NewOnline(a), Wechat: &wechat.Searcher{Exe: wechat.Locate(p.Data), Store: remoteHome}, Jobs: wxapkg.New(p, tool), LoginSvc: loginsvc.New(p, cfg), Dump: dump, Exports: export.New(dump), Runtime: runtimeManager, RemoteHome: remoteHome, DumpWorkspace: workspace, twoHop: map[string]twoHopSession{}, breakpoints: newBreakpointTool(), fetch: newFetchTool(), network: newNetworkTool()}
-	if store, err := netdb.Open(filepath.Join(p.Data, "desktop", "network.db")); err == nil {
-		svc.netDB = store
-		svc.maintStop = make(chan struct{})
-		// Capture data is bounded two ways: drop anything older than seven days
-		// and keep at most netMaxRequests rows. Re-checked every hour so a long
-		// running GUI cannot grow the database without limit.
-		go func(stop <-chan struct{}) {
-			prune := func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-				defer cancel()
-				_ = store.Cleanup(ctx, time.Now().Add(-7*24*time.Hour))
-				_ = store.CleanupWSFrames(ctx, time.Now().Add(-7*24*time.Hour))
-				_ = store.CleanupSearchCache(ctx, time.Now().Add(-24*time.Hour))
-				_, _ = store.TrimToLimit(ctx, netMaxRequests)
-			}
-			prune()
-			ticker := time.NewTicker(time.Hour)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					prune()
-				case <-stop:
-					return
+	if runtime.GOOS != "darwin" {
+		if store, err := netdb.Open(filepath.Join(p.Data, "desktop", "network.db")); err == nil {
+			svc.netDB = store
+			svc.maintStop = make(chan struct{})
+			// Capture data is bounded two ways: drop anything older than seven days
+			// and keep at most netMaxRequests rows. Re-checked every hour so a long
+			// running GUI cannot grow the database without limit.
+			go func(stop <-chan struct{}) {
+				prune := func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+					defer cancel()
+					_ = store.Cleanup(ctx, time.Now().Add(-7*24*time.Hour))
+					_ = store.CleanupWSFrames(ctx, time.Now().Add(-7*24*time.Hour))
+					_ = store.CleanupSearchCache(ctx, time.Now().Add(-24*time.Hour))
+					_, _ = store.TrimToLimit(ctx, netMaxRequests)
 				}
-			}
-		}(svc.maintStop)
+				prune()
+				ticker := time.NewTicker(time.Hour)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ticker.C:
+						prune()
+					case <-stop:
+						return
+					}
+				}
+			}(svc.maintStop)
+		}
 	}
 	svc.Listing = launchClient.ClassifyApp
 	svc.Dynamic = dynamic.New(filepath.Join(p.Data, "desktop", "dynamic"), func() dynamic.CDP {
@@ -519,12 +531,14 @@ func New(p app.Paths) *Service {
 		}
 		return session
 	})
-	runtimeManager.OnSetup = func(ctx context.Context, appid string) {
-		defer func() { _ = recover() }()
-		if svc.Dynamic != nil {
-			_, _ = svc.Dynamic.UserscriptReloadFor(ctx, appid)
-			_, _ = svc.Dynamic.CloudInstall(ctx)
-			_, _ = svc.Dynamic.WxapiCapture(ctx, map[string]any{"request": true, "storage": true, "bridge": true})
+	if manager, ok := runtimeManager.(*hostruntime.Manager); ok {
+		manager.OnSetup = func(ctx context.Context, appid string) {
+			defer func() { _ = recover() }()
+			if svc.Dynamic != nil {
+				_, _ = svc.Dynamic.UserscriptReloadFor(ctx, appid)
+				_, _ = svc.Dynamic.CloudInstall(ctx)
+				_, _ = svc.Dynamic.WxapiCapture(ctx, map[string]any{"request": true, "storage": true, "bridge": true})
+			}
 		}
 	}
 	svc.BridgeAppID = config.String(cv, "bridge_appid")
@@ -620,6 +634,38 @@ func integer(args map[string]any, key string) int {
 	return 0
 }
 func boolean(args map[string]any, key string) bool { b, _ := args[key].(bool); return b }
+func (s *Service) ConnectionStatus() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return map[string]any{"connected": s.session != nil && s.session.IsConnected(), "endpoint": s.activeWS}
+}
+
+// DisconnectCDP closes only this workbench's debugger sockets. It never stops
+// or signals the target application.
+func (s *Service) DisconnectCDP() map[string]any {
+	s.mu.Lock()
+	connections := make([]*cdp.Session, 0, len(s.cdpPool)+1)
+	seen := map[*cdp.Session]bool{}
+	for _, conn := range s.cdpPool {
+		if conn != nil && !seen[conn] {
+			seen[conn] = true
+			connections = append(connections, conn)
+		}
+	}
+	if s.session != nil && !seen[s.session] {
+		connections = append(connections, s.session)
+	}
+	s.cdpPool = map[string]*cdp.Session{}
+	s.cdpUA = map[string]any{}
+	s.session = nil
+	s.activeWS = ""
+	s.mu.Unlock()
+	for _, conn := range connections {
+		conn.Close()
+	}
+	return map[string]any{"disconnected": len(connections), "target_process_stopped": false}
+}
+
 func (s *Service) current() *cdp.Session { s.mu.Lock(); defer s.mu.Unlock(); return s.session }
 
 // networkStore returns the SQLite-backed network recorder, if it opened.
@@ -815,12 +861,17 @@ func (s *Service) searchMiniPrograms(ctx context.Context, args map[string]any) (
 	}
 	source := strings.ToLower(strings.TrimSpace(str(args, "source")))
 	if source == "" {
-		// Wechat is the preferred source when installed; otherwise 应用宝.
-		if s.Wechat != nil && s.Wechat.Available() {
+		if s.OfflineSearchOnly() {
+			source = "offline"
+		} else if s.Wechat != nil && s.Wechat.Available() {
+			// Wechat is the preferred source when installed; otherwise YYB.
 			source = "wechat"
 		} else {
 			source = "yyb"
 		}
+	}
+	if s.OfflineSearchOnly() && source != "offline" && source != "local" {
+		return nil, errors.New("macOS 原生版当前仅启用本机离线索引；在线搜索需要另行获权并配置服务端身份")
 	}
 	// Online sources hit the account's upstream service; a cached result with
 	// enough items is reused instead of re-requesting.
@@ -836,8 +887,8 @@ func (s *Service) searchMiniPrograms(ctx context.Context, args map[string]any) (
 			// The source does not exist without the sidecar; refuse rather than
 			// silently substituting another backend.
 			return map[string]any{"keyword": keyword, "source": "wechat",
-				"grade": "unavailable",
-				"error": "微信搜索不可用：本机未安装 wx-search.exe，该来源不存在"},
+					"grade": "unavailable",
+					"error": "微信搜索不可用：本机未安装 wx-search.exe，该来源不存在"},
 				nil
 		}
 		out, err := s.Wechat.Search(ctx, keyword, limit, s.activeAppID())
@@ -898,7 +949,27 @@ func (s *Service) searchMiniPrograms(ctx context.Context, args map[string]any) (
 func (s *Service) WechatSearchAvailable() bool {
 	return s.Wechat != nil && s.Wechat.Available()
 }
+func (s *Service) ToolAvailable(name string) bool {
+	if platform, ok := s.Runtime.(interface{ ToolAvailable(string) bool }); ok {
+		return platform.ToolAvailable(name)
+	}
+	return true
+}
+
+func (s *Service) OfflineSearchOnly() bool {
+	platform, ok := s.Runtime.(interface{ OfflineSearchOnly() bool })
+	return ok && platform.OfflineSearchOnly()
+}
+
+func (s *Service) ResourceAvailable(uri string) bool {
+	platform, ok := s.Runtime.(interface{ ResourceAvailable(string) bool })
+	return !ok || platform.ResourceAvailable(uri)
+}
+
 func (s *Service) Call(ctx context.Context, name string, args map[string]any) (any, error) {
+	if !s.ToolAvailable(name) {
+		return nil, fmt.Errorf("%s 在当前平台不可用；请查看运行概览中的平台能力说明", name)
+	}
 	switch name {
 	case "search_mini_programs":
 		return s.searchMiniPrograms(ctx, args)
@@ -1012,16 +1083,27 @@ func (s *Service) Call(ctx context.Context, name string, args map[string]any) (a
 		}
 		return map[string]any{"accounts": accounts, "selected_account": config.String(cfg, "selected_account"), "login_service": service}, nil
 	case "runtime_status":
-		out := map[string]any{"sessions": s.Sessions(), "runtime_available": s.Paths.Describe()["exe"]}
+		var out map[string]any
+		if status, ok := s.Runtime.(interface{ RuntimeStatus() map[string]any }); ok {
+			out = status.RuntimeStatus()
+		} else {
+			out = map[string]any{"sessions": s.Sessions(), "runtime_available": s.Paths.Describe()["exe"]}
+		}
+		if _, exists := out["sessions"]; !exists {
+			out["sessions"] = s.Sessions()
+		}
 		if boolean(args, "include_processes") {
-			out["diagnostics"] = s.Paths.Describe()
-			out["processes"] = []any{}
-			out["diagnostics_note"] = "native process inventory not yet connected"
-			if s.Runtime != nil {
+			if _, ok := s.Runtime.(interface{ RuntimeStatus() map[string]any }); !ok {
+				out["diagnostics"] = s.Paths.Describe()
+				out["processes"] = []any{}
+				out["diagnostics_note"] = "native process inventory not yet connected"
 				if inventory, ok := s.Runtime.(interface{ ProcessInventory() []map[string]any }); ok {
 					out["processes"] = inventory.ProcessInventory()
 					out["diagnostics_note"] = "process pids reported by the native observer (process.seen events); not a system-wide listing"
 				}
+			} else {
+				out["processes"] = []any{}
+				out["diagnostics_note"] = "macOS environment discovery is read-only and does not enumerate processes"
 			}
 		}
 		return out, nil
@@ -1036,6 +1118,11 @@ func (s *Service) Call(ctx context.Context, name string, args map[string]any) (a
 		}
 		if s.Runtime == nil {
 			return map[string]any{"ok": false, "grade": "blocked", "reason": "原生观测 worker 尚未接入，默认启动入口仍为已验收旧版"}, nil
+		}
+		if native, ok := s.Runtime.(interface {
+			NativeLaunch(context.Context, string, string, int, *bool) (any, error)
+		}); ok {
+			return native.NativeLaunch(ctx, target, str(args, "path"), seconds, nil)
 		}
 		listing, twoHop := s.launchListing(ctx, target)
 		if listing.State == "invalid" {
@@ -1533,6 +1620,26 @@ func getJSON(ctx context.Context, base, path string, target any) error {
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(target)
 }
+func (s *Service) localCDPOnly() bool {
+	platform, ok := s.Runtime.(interface{ LocalOnlyCDP() bool })
+	return ok && platform.LocalOnlyCDP()
+}
+
+func (s *Service) validateCDPEndpoint(endpoint string) error {
+	if !s.localCDPOnly() {
+		return nil
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "ws" && u.Scheme != "wss") {
+		return errors.New("macOS 仅允许显式提供的本机 http(s)/ws(s) DevTools endpoint")
+	}
+	ip := net.ParseIP(u.Hostname())
+	if ip == nil || !ip.IsLoopback() {
+		return errors.New("macOS 调试连接仅允许 127.0.0.1 或 [::1]；远程地址与 DNS 名称已拒绝")
+	}
+	return nil
+}
+
 func (s *Service) targets(ctx context.Context, base string) (any, error) {
 	if base == "" {
 		rows := []any{}
@@ -1550,6 +1657,9 @@ func (s *Service) targets(ctx context.Context, base string) (any, error) {
 			}
 		}
 		return map[string]any{"targets": rows, "source": "owned_runtime"}, nil
+	}
+	if err := s.validateCDPEndpoint(base); err != nil {
+		return nil, err
 	}
 	var targets, version any
 	err := getJSON(ctx, base, "/json/list", &targets)
@@ -1591,6 +1701,9 @@ func (s *Service) connect(ctx context.Context, base, substr string) (any, error)
 	s.connection.Lock()
 	defer s.connection.Unlock()
 	base = s.preferredCDPBase(base)
+	if err := s.validateCDPEndpoint(base); err != nil {
+		return nil, err
+	}
 	u, err := url.Parse(base)
 	if err != nil {
 		return nil, errors.New("invalid CDP base")
@@ -1604,6 +1717,9 @@ func (s *Service) connect(ctx context.Context, base, substr string) (any, error)
 		}
 		for _, t := range targets {
 			if v, ok := t["webSocketDebuggerUrl"].(string); ok && v != "" && strings.Contains(fmt.Sprint(t["url"], t["title"]), substr) {
+				if err := s.validateCDPEndpoint(v); err != nil {
+					return nil, errors.New("DevTools 返回了非 loopback websocket，已拒绝连接")
+				}
 				target = t
 				ws = v
 				break
@@ -1720,7 +1836,16 @@ func (s *Service) scripts(ctx context.Context, args map[string]any) (any, error)
 func (s *Service) Resource(uri string) (any, error) {
 	switch uri {
 	case "wmpf://status":
+		if status, ok := s.Runtime.(interface{ RuntimeStatus() map[string]any }); ok {
+			return status.RuntimeStatus(), nil
+		}
 		return s.Paths.Describe(), nil
+	case "wmpf://reference/search":
+		if s.OfflineSearchOnly() {
+			return map[string]any{"platform": "darwin", "sources": []string{"offline", "local"},
+				"default": "offline", "online": false,
+				"note": "macOS 原生预览版只搜索工作台本机离线索引；不会扫描微信私有缓存或请求在线账号服务。"}, nil
+		}
 	case "wmpf://reference/netlog":
 		return netlog.Trigger(), nil
 	}

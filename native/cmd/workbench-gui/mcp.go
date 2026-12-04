@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	goruntime "runtime"
 	"syscall"
 	"time"
 
@@ -17,9 +18,21 @@ import (
 	"wmpfworkbench/internal/bundle"
 	"wmpfworkbench/internal/config"
 	"wmpfworkbench/internal/core"
-	"wmpfworkbench/internal/hostruntime"
 	"wmpfworkbench/internal/mcpserver"
 )
+
+func applyPlatformBundle(dataDir string) error {
+	if goruntime.GOOS == "darwin" {
+		// The embedded payloads are Windows PE executables; never extract them on macOS.
+		return nil
+	}
+	helpers, err := bundle.Ensure(dataDir)
+	if err != nil {
+		return err
+	}
+	bundle.Apply(helpers)
+	return nil
+}
 
 // runMCP serves the same core.Service in MCP mode. The stdio transport must be
 // started by the MCP client (it owns the pipes), but it can live in this single
@@ -37,17 +50,15 @@ func runMCPWithContext(ctx context.Context, root, transport string, port int, cf
 	if err != nil {
 		return err
 	}
-	helpers, err := bundle.Ensure(p.Data)
-	if err != nil {
+	if err := applyPlatformBundle(p.Data); err != nil {
 		return fmt.Errorf("释放内置辅助程序失败：%w", err)
 	}
-	bundle.Apply(helpers)
 	service := core.New(p)
 	defer service.Close()
 	if cfgPath != "" {
 		service.Config = config.New(cfgPath)
 		service.Account.Config = service.Config
-		service.Runtime = hostruntime.New(p, service.Config, service.Account)
+		service.Runtime = core.NewPlatformRuntime(p, service.Config, service.Account)
 	}
 	return serveMCP(ctx, service, transport, port)
 }

@@ -21,8 +21,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"wmpfworkbench/internal/process"
 )
 
 var (
@@ -439,8 +440,7 @@ func (c *Client) startLocked(ctx context.Context) error {
 	// The sidecar outlives the call that started it: never bind cmd to ctx.
 	cmd := startCommand(context.Background(), c.opts.ExePath, args...)
 	cmd.Env = withEnv(os.Environ(), "WXAPKG_REMOTE_HOME", c.opts.RemoteHome)
-	// Detached from GUI console on Windows: CREATE_NO_WINDOW (0x08000000).
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000}
+	process.Hide(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

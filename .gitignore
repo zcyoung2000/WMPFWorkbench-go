@@ -12,6 +12,7 @@ __pycache__/
 /.worktrees/
 /dist/
 /build/
+/native/build/
 /artifacts/
 /vendor/KillWxapkg/.git/
 native/internal/bundle/bin/*.exe

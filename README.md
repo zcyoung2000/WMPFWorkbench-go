@@ -2,11 +2,11 @@
 
 # 小程序工作台 · WMPFWorkbench-go
 
-**脱离微信独立运行、支持 MCP 的小程序工作台**
+**Windows 版提供脱离微信的独立宿主；macOS 原生预览版则依托本机正常安装的微信，并提供环境发现与显式本机调试连接入口。**
 
 <p>
-  <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square" alt="platform">
-  <img src="https://img.shields.io/badge/Go-1.23%2B-00ADD8?style=flat-square&logo=go" alt="go">
+  <img src="https://img.shields.io/badge/platform-Windows%20x64%20%2B%20macOS%20native-0078D4?style=flat-square" alt="platform">
+  <img src="https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go" alt="go">
   <img src="https://img.shields.io/badge/MCP-40%20tools-7C3AED?style=flat-square" alt="mcp">
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="license">
   </p>
@@ -14,6 +14,8 @@
   **扫码登录 · 小程序搜索 · 独立启动 · 运行时调试 · 代码还原 · 包导出 · Agent 接入**      
 
 > 非官方个人学习与研究作品，与腾讯、微信、应用宝无任何关联。
+
+> 下方原有 1.0.x 功能清单、截图与 40 个工具说明以 **Windows 独立宿主版** 为准；macOS 当前只开放 `docs/macos.md` 所列的原生能力。
 
 > [!IMPORTANT]
 > 本仓库及其他关联仓库的全部内容**仅供学习与研究使用**。若腾讯官方通过邮件或其他正式渠道联系，要求删除仓库或相关发行物，作者将主动、立即删除，不另行通知。使用本项目即表示你已充分了解相关风险，并对自己的行为完全负责。
@@ -37,6 +39,16 @@
 </div>
 
 ---
+
+## macOS 原生预览版
+
+macOS 有独立的 Darwin 原生构建链与简化界面，不经过虚拟机、Wine 或远程 Windows。其运行能力与 Windows 独立 WMPF 宿主不同：本机环境发现、手动打开微信、显式 loopback 调试连接可用；获权 PC OpenSDK 拉起、真实 Mac 调试端点、独立宿主和原生离线包工具仍未验收。详见 [macOS 原生版说明](docs/macos.md)。
+
+```bash
+cd native
+./build-macos.sh arm64
+open build/macos/WMPFWorkbench.app
+```
 
 ## 1.0.7 新增能力
 
@@ -228,7 +240,8 @@
 
 | 依赖 | 说明 |
 |:---|:---|
-| Windows 10/11 x64 | 仅支持 Windows |
+| macOS 12+ Apple Silicon | 原生预览版；用 `native/build-macos.sh arm64` 构建，能力边界见 [docs/macos.md](docs/macos.md) |
+| Windows 10/11 x64 | Windows 独立宿主发行版 |
 | **WMPF 运行时 5.10.7300.414** | **必需但不在本仓库分发**；可从专用仓库 [WMPF-Runtime-5.10.7300.414](https://github.com/yiyihuohuo/WMPF-Runtime-5.10.7300.414) 下载，详见下方 |
 | Go 1.23+ | 构建登录服务与 MCP/GUI |
 | Visual Studio 2022 x64 C++ 工具链 | 构建 C++ 宿主与观测 worker（vswhere 自动查找） |
@@ -331,7 +344,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\build-release.ps1
 - `f27` 启动信封由应用宝服务端签发，本项目不含也无法生成服务端密钥；直启流程仍需应用宝服务端签发。
 - WMPF Runtime 版本与文件 SHA 精确绑定，其他版本不能替代；请从专用运行库仓库获取匹配版本。
 - 部分小程序的 worker、插件与媒体能力以实际兼容情况为准；还原产物是运行时结果，不等同官方工程。
-- 当前仅支持 Windows x64，依赖 WebView2、WMPF Runtime 与 `wx-dump` sidecar。
+- Windows 独立宿主仅支持 Windows x64。macOS 原生预览版支持 arm64 本机构建；不支持虚拟机、Wine 或远程 Windows 转接。macOS 不复用 Windows runtime/host/worker：当前需依托正常 WeChat.app，自动发布目标启动和真实调试入口仍未验收。
 
 ---
 
@@ -341,7 +354,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\build-release.ps1
 WMPFWorkbench-go/
   native/cmd/workbench-gui      单 exe：桌面 GUI + 内嵌 MCP 服务（stdio / HTTP）
   native/internal/launch        启动输入（f27 信封、登录票据）准备
-  native/internal/hostruntime   自产会话生命周期管理
+  native/internal/hostruntime   Windows 自产会话生命周期管理
+  native/internal/darwin        macOS 环境发现与 loopback CDP 边界
+  native/build-macos.sh         macOS 原生 .app 构建
   native/internal/bundle        内嵌 helper（go:embed，不入库）
   native/worker                 C++ Frida 观测 worker 源码
   native/services/login         Go 登录协议 / HTTP / 数据库

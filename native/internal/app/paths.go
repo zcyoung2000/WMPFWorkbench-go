@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -47,17 +48,30 @@ func Resolve(root string) (Paths, error) {
 	if err != nil {
 		return Paths{}, err
 	}
+	if runtime.GOOS == "darwin" && !explicitRoot {
+		dataBase, err := os.UserConfigDir()
+		if err != nil {
+			dataBase, err = os.UserCacheDir()
+		}
+		if err != nil {
+			return Paths{}, fmt.Errorf("无法定位用户数据目录：%w", err)
+		}
+		return resolvePathsWithData(root, false, filepath.Join(dataBase, "WMPFWorkbench"), true)
+	}
 	return resolvePaths(root, explicitRoot)
 }
 
 func resolvePaths(root string, explicitRoot bool) (Paths, error) {
-	desiredData := filepath.Join(root, "data")
+	return resolvePathsWithData(root, explicitRoot, filepath.Join(root, "data"), false)
+}
+
+func resolvePathsWithData(root string, explicitRoot bool, desiredData string, userData bool) (Paths, error) {
 	data, fallback, warning, err := resolveDataRoot(desiredData, explicitRoot)
 	if err != nil {
 		return Paths{}, err
 	}
 	out := filepath.Join(root, "out")
-	if fallback || ensureWritableDir(out) != nil {
+	if userData || fallback || ensureWritableDir(out) != nil {
 		out = filepath.Join(data, "out")
 	}
 	env := func(key, fallbackValue string) string {

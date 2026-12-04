@@ -28,10 +28,11 @@ func result(value any, err error) *mcp.CallToolResult {
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}, StructuredContent: structured}
 }
+
 // shapeSearchTool rewrites the search tool's description and source enum for
 // the current capability set. Without the sidecar the wechat option must not
 // appear at all, so an agent never tries a source that cannot exist.
-func shapeSearchTool(tool contract.Tool, wechatReady bool) contract.Tool {
+func shapeSearchTool(tool contract.Tool, wechatReady, offlineOnly bool) contract.Tool {
 	var raw map[string]any
 	if json.Unmarshal(tool.InputSchema, &raw) != nil {
 		return tool
@@ -44,7 +45,12 @@ func shapeSearchTool(tool contract.Tool, wechatReady bool) contract.Tool {
 	if source == nil {
 		return tool
 	}
-	if wechatReady {
+	if offlineOnly {
+		source["enum"] = []any{"offline", "local"}
+		source["default"] = "offline"
+		source["description"] = "offline/local=工作台本机索引；macOS 原生版不启用在线账号搜索"
+		tool.Description = "仅搜索工作台自身的离线索引，不会扫描微信私有缓存或请求在线服务。"
+	} else if wechatReady {
 		source["enum"] = []any{"wechat", "yyb", "offline", "online", "local"}
 		source["default"] = "wechat"
 		source["description"] = "wechat=微信同源（默认，需 wx-search.exe）；yyb/online=应用宝；offline/local=本机索引"
@@ -82,8 +88,11 @@ func New(c *core.Service) (*mcp.Server, error) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "wmpf", Version: "0.1.0-native"}, &mcp.ServerOptions{HasTools: true, HasResources: true})
 	for _, frozen := range tools {
 		tool := frozen
+		if c != nil && !c.ToolAvailable(tool.Name) {
+			continue
+		}
 		if tool.Name == "search_mini_programs" {
-			tool = shapeSearchTool(tool, wechatReady)
+			tool = shapeSearchTool(tool, wechatReady, c != nil && c.OfflineSearchOnly())
 		}
 		var schema jsonschema.Schema
 		if err = json.Unmarshal(tool.InputSchema, &schema); err != nil {
@@ -128,6 +137,9 @@ func New(c *core.Service) (*mcp.Server, error) {
 	}
 	for _, entry := range resources {
 		r := entry
+		if c != nil && !c.ResourceAvailable(r.URI) {
+			continue
+		}
 		s.AddResource(&mcp.Resource{Name: r.Name, URI: r.URI, Title: r.Title, Description: r.Description, MIMEType: r.MIMEType}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 			value, err := c.Resource(r.URI)
 			if err != nil {
@@ -159,7 +171,7 @@ func New(c *core.Service) (*mcp.Server, error) {
 				if list, ok := value.(*mcp.ListToolsResult); ok {
 					filtered := []*mcp.Tool{}
 					for _, tool := range list.Tools {
-						if c.Config.Enabled(tool.Name) {
+						if c.ToolAvailable(tool.Name) && c.Config.Enabled(tool.Name) {
 							filtered = append(filtered, tool)
 						}
 					}
@@ -187,7 +199,7 @@ func HTTP(c *core.Service, s *mcp.Server, token string, shutdown func()) (http.H
 		tools, _, _ := contract.Catalog()
 		count := 0
 		for _, t := range tools {
-			if c.Config.Enabled(t.Name) {
+			if c.ToolAvailable(t.Name) && c.Config.Enabled(t.Name) {
 				count++
 			}
 		}
@@ -197,7 +209,14 @@ func HTTP(c *core.Service, s *mcp.Server, token string, shutdown func()) (http.H
 		tools, _, _ := contract.Catalog()
 		rows := []any{}
 		for _, t := range tools {
-			rows = append(rows, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.InputSchema, "enabled": c.Config.Enabled(t.Name)})
+			if !c.ToolAvailable(t.Name) {
+				continue
+			}
+			tool := t
+			if tool.Name == "search_mini_programs" {
+				tool = shapeSearchTool(tool, c.WechatSearchAvailable(), c.OfflineSearchOnly())
+			}
+			rows = append(rows, map[string]any{"name": tool.Name, "description": tool.Description, "inputSchema": tool.InputSchema, "enabled": c.Config.Enabled(tool.Name)})
 		}
 		write(w, map[string]any{"tools": rows})
 	})

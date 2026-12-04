@@ -145,6 +145,19 @@ progress::-webkit-progress-value{background:var(--accent)}
 }
 </style>
 <link rel="stylesheet" href="./css/nav.css">
+<style>
+#page-macos,.sidebar .nav[data-page="macos"]{display:none}
+body.mac-native .sidebar .nav[data-page="macos"]{display:flex}
+body.mac-native .sidebar .nav:not([data-page="macos"]){display:none}
+body.mac-native .navGroupLabel,body.mac-native .navMargin,body.mac-native .brandRow,body.mac-native .sideTarget{display:none}
+body.mac-native .pages{overflow:auto}
+body.mac-native .page:not(#page-macos){display:none!important}
+body.mac-native #page-macos{display:block!important;overflow:auto}
+#macEnvSummary{white-space:pre-line}
+.mac-capability{padding:8px 0;border-bottom:1px solid var(--divider)}
+.mac-capability:last-child{border-bottom:0}
+.mac-state{font-weight:600;margin-right:8px}
+</style>
 <link rel="stylesheet" href="./css/dynamic.css">
 </head>
 <body>
@@ -156,6 +169,7 @@ progress::-webkit-progress-value{background:var(--accent)}
     <div class="navGroup">
       <div class="navGroupLabel">工作台</div>
       <button class="nav active" data-page="overview" data-short="概览"><span class="navText">运行概览</span></button>
+      <button class="nav" data-page="macos" data-short="macOS"><span class="navText">macOS 原生</span></button>
       <button class="nav" data-page="accounts" data-short="账号"><span class="navText">扫码与账号</span></button>
       <button class="nav" data-page="search" data-short="搜索"><span class="navText">搜索与打开</span></button>
     </div>
@@ -174,6 +188,34 @@ progress::-webkit-progress-value{background:var(--accent)}
   </nav>
   <div class="main">
     <div class="pages">
+      <section class="page" id="page-macos">
+        <h1 class="pageTitle">macOS 原生工作台</h1>
+        <p class="subtitle">依托本机微信运行；不使用虚拟机、Wine 或远程 Windows。启动与调试状态分开报告。</p>
+        <div class="card">
+          <h2 class="cardTitle">本机环境</h2>
+          <div id="macEnvSummary" class="muted">正在只读检查公开应用包信息…</div>
+          <div id="macEngineCandidates" style="margin-top:8px"></div>
+          <div class="row" style="margin-top:10px">
+            <button class="primary" id="macOpenWeChat">打开 / 切换到正常微信</button>
+            <span id="macOpenStatus" class="muted small">不会结束、改签或注入微信。</span>
+          </div>
+        </div>
+        <div class="card">
+          <h2 class="cardTitle">连接已由你打开的小程序</h2>
+          <p class="muted small">先在正常微信里手动打开有权测试的目标。若你已通过受支持方式启用本机调试，输入自己确认的 loopback DevTools/LanDebug 地址；工作台不会扫描端口或附加微信进程。</p>
+          <div class="row">
+            <input class="grow" id="macDebugEndpoint" value="http://127.0.0.1:62000" aria-label="本机调试端点">
+            <button class="primary" id="macConnectDebug">连接调试端点</button>
+            <button id="macDisconnectDebug">断开工作台连接</button>
+          </div>
+          <p class="muted small" id="macDebugState" style="margin-top:8px">尚未连接；连接成功不等同于业务就绪或完整 Network 支持。</p>
+          <pre class="schema" id="macDebugResult" style="margin-top:8px;max-height:180px;overflow:auto">未执行连接。</pre>
+        </div>
+        <div class="card">
+          <h2 class="cardTitle">当前能力与限制</h2>
+          <div id="macCapabilities"></div>
+        </div>
+      </section>
       <section class="page active" id="page-overview">
         <h1 class="pageTitle">运行概览</h1>
         <p class="subtitle">管理本地服务和小程序会话。</p>
@@ -364,7 +406,7 @@ progress::-webkit-progress-value{background:var(--accent)}
           <div class="row" style="gap:18px;align-items:flex-start">
             <div class="qrBox" id="aboutLogo" style="width:64px;height:64px;margin:0;flex:none"></div>
             <div class="grow">
-              <div class="row" style="gap:8px"><span class="aboutName">小程序工作台</span><span class="pill" id="versionPill">v1.0.7</span></div>
+              <div class="row" style="gap:8px"><span class="aboutName">小程序工作台</span><span class="pill" id="versionPill">v1.0.8</span></div>
               <div class="aboutMeta">开发者  Huo</div>
               <div class="aboutMeta">公众号  荧惑安全</div>
               <div class="aboutMeta">登录、独立启动、CDP 调试与离线解密的一体化工作台。</div>
@@ -862,7 +904,70 @@ function initTheme() {
   });
 }
 
+async function bootstrapMac() {
+  document.body.classList.add('mac-native');
+  document.querySelectorAll('.page').forEach(page => page.classList.remove('active'));
+  $('page-macos').classList.add('active');
+  document.querySelectorAll('.nav').forEach(nav => nav.classList.toggle('active', nav.dataset.page === 'macos'));
+  $('sideText').textContent = 'macOS 原生环境';
+  const render = (node, value) => { node.textContent = value || '未知'; };
+  try {
+    const env = await api.MacEnvironment();
+    const w = env.wechat || {};
+    render($('macEnvSummary'), w.installed
+      ? `微信 ${w.version || '版本未知'} (${w.build || 'build 未知'}) · ${w.bundle_id || 'Bundle ID 未知'}\n${w.path}\nAppEx ${w.appex_version || '版本未知'} / ${w.appex_build || 'build 未知'} · 本机进程架构 ${env.architecture}`
+      : `未找到 WeChat.app · 本机架构 ${env.architecture}\n可设置 WMPF_WECHAT_APP 指向公开 .app bundle 后重启。`);
+    const engines = (w.engine_candidates || []).map(item => {
+      const size = item.bytes ? `${(item.bytes / 1048576).toFixed(1)} MiB` : '未发现';
+      const arch = (item.architectures || []).join(', ') || '未读取到架构';
+      return `<div class="mac-capability"><strong>${esc(item.role || '引擎候选')}</strong><div class="muted small">${esc(size)} · ${esc(arch)}<br>${esc(item.load_status || '')}</div></div>`;
+    }).join('');
+    $('macEngineCandidates').innerHTML = engines || '<div class="muted small">没有检测到 AppEx Framework 候选。</div>';
+    const caps = await api.MacCapabilities();
+    $('macCapabilities').innerHTML = (caps || []).map(item => `<div class="mac-capability"><span class="mac-state">${esc(item.status)}</span><strong>${esc(item.id)}</strong><div class="muted small">${esc(item.detail)}</div></div>`).join('');
+    const state = await api.DebugConnectionStatus();
+    $('macDebugState').textContent = state.connected ? `已连接：${state.endpoint}（仅调试连接，不代表业务首屏已就绪）` : '尚未连接；连接成功不等同于业务就绪或完整 Network 支持。';
+    if (env.privacy) $('macDebugResult').textContent = env.privacy;
+  } catch (error) {
+    $('macEnvSummary').textContent = '环境检查失败：' + error;
+  }
+  $('macOpenWeChat').addEventListener('click', async () => {
+    $('macOpenStatus').textContent = '正在请求 macOS 打开微信…';
+    try { await api.OpenWeChat(); $('macOpenStatus').textContent = '已请求系统激活微信；请在微信中手动选择目标。'; }
+    catch (error) { $('macOpenStatus').textContent = '打开失败：' + error; }
+  });
+  $('macConnectDebug').addEventListener('click', async () => {
+    const endpoint = $('macDebugEndpoint').value.trim();
+    $('macDebugState').textContent = '正在连接用户提供的本机端点…';
+    try {
+      const result = await api.ConnectDebugEndpoint(endpoint);
+      $('macDebugResult').textContent = JSON.stringify(result, null, 2);
+      const ok = result && result.ok === true;
+      $('macDebugState').textContent = ok ? 'WebSocket 协议连接成功；业务 ready / 身份 / Network 未据此确认。' : '未连接：' + ((result && result.error) || '端点未返回可用调试目标。');
+    } catch (error) {
+      $('macDebugResult').textContent = String(error);
+      $('macDebugState').textContent = '连接失败；确认目标端点是你有权使用的本机 loopback 地址。';
+    }
+  });
+  $('macDisconnectDebug').addEventListener('click', async () => {
+    try {
+      const result = await api.DisconnectDebugger();
+      $('macDebugResult').textContent = JSON.stringify(result, null, 2);
+      $('macDebugState').textContent = '工作台调试连接已断开；目标应用未停止。';
+    } catch (error) {
+      $('macDebugState').textContent = '断开失败：' + error;
+    }
+  });
+  document.querySelectorAll('.link').forEach(button => button.addEventListener('click', () => {
+    try { api.OpenURL(button.dataset.url); } catch (_) { }
+  }));
+  status('macOS 原生界面已就绪', 'ok');
+}
+
 async function bootstrap() {
+  try {
+    if (await api.Platform() === 'darwin') { await bootstrapMac(); return; }
+  } catch (error) { status('平台检查失败：' + error, 'bad'); return; }
   updateNavLabels();
   initTheme();
   setSide('loading', '正在启动服务…');

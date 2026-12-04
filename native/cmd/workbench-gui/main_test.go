@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,8 +33,14 @@ func TestToolsTogglePersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools) != len(catalog) {
-		t.Fatalf("expected %d tools, got %d", len(catalog), len(tools))
+	wantTools := 0
+	for _, tool := range catalog {
+		if b.svc.ToolAvailable(tool.Name) {
+			wantTools++
+		}
+	}
+	if len(tools) != wantTools {
+		t.Fatalf("expected %d platform-available tools on %s, got %d", wantTools, runtime.GOOS, len(tools))
 	}
 	after, err := b.SetTool("cdp_events", false)
 	if err != nil {

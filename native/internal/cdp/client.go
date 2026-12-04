@@ -68,6 +68,18 @@ func (s *Session) pump() {
 		}
 	}
 }
+func (s *Session) IsConnected() bool {
+	if s == nil || s.done == nil {
+		return false
+	}
+	select {
+	case <-s.done:
+		return false
+	default:
+		return true
+	}
+}
+
 func (s *Session) Close() {
 	if s == nil {
 		return

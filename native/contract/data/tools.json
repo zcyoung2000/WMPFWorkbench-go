@@ -1699,5 +1699,14 @@
         "ids"
       ]
     }
+  },
+  {
+    "name": "launch_published_mac",
+    "description": "仅 macOS：读取桌面工作台已保存的 PC OpenSDK HTTPS 网站配置，并请求系统默认浏览器打开该获权启动页。启动页应集成官方 PC OpenSDK helper；此工具只确认浏览器打开请求，不能确认网站授权、服务端 ticket、SDK 调用、目标身份或小程序首屏。调用前请确认配置与目标属于你有权使用的网站和小程序。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
   }
 ]

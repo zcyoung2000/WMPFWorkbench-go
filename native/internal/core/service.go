@@ -31,6 +31,7 @@ import (
 	"wmpfworkbench/internal/loginsvc"
 	"wmpfworkbench/internal/netdb"
 	"wmpfworkbench/internal/netlog"
+	"wmpfworkbench/internal/opensdk"
 	"wmpfworkbench/internal/source"
 	"wmpfworkbench/internal/wechat"
 	"wmpfworkbench/internal/wxapkg"
@@ -950,6 +951,15 @@ func (s *Service) WechatSearchAvailable() bool {
 	return s.Wechat != nil && s.Wechat.Available()
 }
 func (s *Service) ToolAvailable(name string) bool {
+	if name == "launch_published_mac" {
+		if runtime.GOOS != "darwin" {
+			return false
+		}
+		_, ok := s.Runtime.(interface {
+			LaunchPublished(context.Context, opensdk.Config) (opensdk.Result, error)
+		})
+		return ok
+	}
 	if platform, ok := s.Runtime.(interface{ ToolAvailable(string) bool }); ok {
 		return platform.ToolAvailable(name)
 	}
@@ -971,6 +981,24 @@ func (s *Service) Call(ctx context.Context, name string, args map[string]any) (a
 		return nil, fmt.Errorf("%s 在当前平台不可用；请查看运行概览中的平台能力说明", name)
 	}
 	switch name {
+	case "launch_published_mac":
+		values, err := s.Config.Read()
+		if err != nil {
+			return nil, fmt.Errorf("读取已保存的 PC OpenSDK 配置失败: %w", err)
+		}
+		get := func(key string) string {
+			value, _ := values[key].(string)
+			return value
+		}
+		settings := opensdk.Config{
+			Origin: get("mac_opensdk_origin"), TicketEndpoint: get("mac_opensdk_ticket_endpoint"),
+			LaunchPage: get("mac_opensdk_launch_page"), WebsiteAppID: get("mac_opensdk_website_app_id"),
+			OriginalID: get("mac_opensdk_original_id"), Path: get("mac_opensdk_path"),
+		}
+		runner := s.Runtime.(interface {
+			LaunchPublished(context.Context, opensdk.Config) (opensdk.Result, error)
+		})
+		return runner.LaunchPublished(ctx, settings)
 	case "search_mini_programs":
 		return s.searchMiniPrograms(ctx, args)
 	case "index":

@@ -201,6 +201,15 @@ body.mac-native #page-macos{display:block!important;overflow:auto}
           </div>
         </div>
         <div class="card">
+          <h2 class="cardTitle">PC OpenSDK 网页应用启动准备</h2>
+          <p class="muted small">配置已获权的网站应用真实 HTTPS origin。工作台会把目标原始 ID 与路径交接给你的 HTTPS 页面；页面需部署 <code>native/internal/opensdk/web/launch.js</code>，加载官方 <code>wxopensdk.js</code> 并等待 <code>ready/onReady</code>，再向同源服务端取一次性 ticket 并调用 SDK。网站端需配置允许 iframe 的 CSP、服务器端 token/ticket 路由和目标授权策略。AppSecret / access token 必须留在业务后端，不会进入工作台配置；服务端调用官方取票接口时须保护并脱敏其 access_token URL。交接 URL 和 ticket 页面路由不包含 ticket/query token；工作台不伪造 wails:// origin，也不把打开页面等同于 SDK 或首屏成功。详细接入见仓库 <code>native/internal/opensdk/README.md</code>。</p>
+          <div class="row"><label class="muted small" for="macOpenSDKOrigin">登记的 HTTPS origin</label><input class="grow" id="macOpenSDKOrigin" placeholder="https://mini.example.com"></div>
+          <div class="row" style="margin-top:8px"><label class="muted small" for="macOpenSDKTicket">同源 ticket 路径</label><input class="grow" id="macOpenSDKTicket" value="/api/pc-opensdk/ticket"><label class="muted small" for="macOpenSDKPage">启动页</label><input class="grow" id="macOpenSDKPage" value="/tools/wmpf-launch"></div>
+          <div class="row" style="margin-top:8px"><label class="muted small" for="macOpenSDKAppID">网站应用 AppID</label><input class="grow" id="macOpenSDKAppID" placeholder="wx + 16 位小写十六进制"></div>
+          <div class="row" style="margin-top:8px"><label class="muted small" for="macOpenSDKOriginalID">目标原始 ID</label><input class="grow" id="macOpenSDKOriginalID" placeholder="gh_…（不是 AppID）"><label class="muted small" for="macOpenSDKPath">目标 path</label><input class="grow" id="macOpenSDKPath" placeholder="pages/index/index（可空）"></div>
+          <div class="row" style="margin-top:8px"><button id="macOpenSDKSave">保存并校验</button><button class="primary" id="macOpenSDKLaunch">打开获权 HTTPS 启动页</button><span id="macOpenSDKStatus" class="muted small">SDK 调用与业务首屏分别验收。</span></div>
+        </div>
+        <div class="card">
           <h2 class="cardTitle">连接已由你打开的小程序</h2>
           <p class="muted small">先在正常微信里手动打开有权测试的目标。若你已通过受支持方式启用本机调试，输入自己确认的 loopback DevTools/LanDebug 地址；工作台不会扫描端口或附加微信进程。</p>
           <div class="row">
@@ -956,6 +965,25 @@ async function bootstrapMac() {
   } catch (error) {
     $('macEnvSummary').textContent = '环境检查失败：' + error;
   }
+  const openSDKFields = {
+    origin: 'macOpenSDKOrigin', ticket_endpoint: 'macOpenSDKTicket', launch_page: 'macOpenSDKPage',
+    website_app_id: 'macOpenSDKAppID', original_id: 'macOpenSDKOriginalID', path: 'macOpenSDKPath'
+  };
+  const readOpenSDKConfig = () => Object.fromEntries(Object.entries(openSDKFields).map(([key, id]) => [key, $(id).value.trim()]));
+  const writeOpenSDKConfig = value => Object.entries(openSDKFields).forEach(([key, id]) => { $(id).value = value[key] || ''; });
+  try { writeOpenSDKConfig(await api.MacOpenSDKConfig()); } catch (_) { }
+  $('macOpenSDKSave').addEventListener('click', async () => {
+    $('macOpenSDKStatus').textContent = '正在校验配置…';
+    try { await api.SaveMacOpenSDKConfig(readOpenSDKConfig()); $('macOpenSDKStatus').textContent = '配置校验通过并已保存在本机；网站凭据未保存。'; }
+    catch (error) { $('macOpenSDKStatus').textContent = '未保存：' + error; }
+  });
+  $('macOpenSDKLaunch').addEventListener('click', async () => {
+    $('macOpenSDKStatus').textContent = '正在校验配置并交接获权 HTTPS 页面…';
+    try {
+      const result = await api.LaunchPublishedMac(readOpenSDKConfig());
+      $('macOpenSDKStatus').textContent = `${result.stage} · 目标 ${result.target_original_id} · ${result.sdk_result} · ${result.message}`;
+    } catch (error) { $('macOpenSDKStatus').textContent = '未启动：' + error; }
+  });
   $('macOpenWeChat').addEventListener('click', async () => {
     $('macOpenStatus').textContent = '正在请求 macOS 打开微信…';
     try { await api.OpenWeChat(); $('macOpenStatus').textContent = '已请求系统激活微信；请在微信中手动选择目标。'; }

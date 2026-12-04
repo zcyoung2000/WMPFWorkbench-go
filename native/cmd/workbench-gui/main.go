@@ -37,6 +37,7 @@ import (
 	"wmpfworkbench/internal/darwin"
 	"wmpfworkbench/internal/dumpclient"
 	"wmpfworkbench/internal/hostruntime"
+	"wmpfworkbench/internal/opensdk"
 )
 
 //go:embed all:frontend/dist
@@ -751,6 +752,60 @@ func (b *Backend) Platform() string { return goruntime.GOOS }
 func (b *Backend) MacEnvironment() darwin.Environment { return darwin.Discover() }
 
 func (b *Backend) MacCapabilities() []darwin.Capability { return darwin.NewRuntime().Capabilities() }
+
+func (b *Backend) MacOpenSDKConfig() opensdk.Config {
+	values, err := b.svc.Config.Read()
+	if err != nil {
+		return opensdk.Config{}
+	}
+	get := func(key string) string {
+		value, _ := values[key].(string)
+		return value
+	}
+	return opensdk.Config{
+		Origin: get("mac_opensdk_origin"), TicketEndpoint: get("mac_opensdk_ticket_endpoint"),
+		LaunchPage: get("mac_opensdk_launch_page"), WebsiteAppID: get("mac_opensdk_website_app_id"),
+		OriginalID: get("mac_opensdk_original_id"), Path: get("mac_opensdk_path"),
+	}
+}
+
+func (b *Backend) SaveMacOpenSDKConfig(value opensdk.Config) error {
+	if goruntime.GOOS != "darwin" {
+		return fmt.Errorf("PC OpenSDK 配置入口仅支持 macOS")
+	}
+	if err := opensdk.ValidateConfig(value); err != nil {
+		return err
+	}
+	_, err := b.svc.Config.Update(b.packageDialogContext(), map[string]any{
+		"mac_opensdk_origin": value.Origin, "mac_opensdk_ticket_endpoint": value.TicketEndpoint,
+		"mac_opensdk_launch_page": value.LaunchPage, "mac_opensdk_website_app_id": value.WebsiteAppID,
+		"mac_opensdk_original_id": value.OriginalID, "mac_opensdk_path": value.Path,
+	})
+	return err
+}
+
+func (b *Backend) LaunchPublishedMac(value opensdk.Config) (opensdk.Result, error) {
+	if goruntime.GOOS != "darwin" {
+		return opensdk.Result{}, fmt.Errorf("PC OpenSDK 启动入口仅支持 macOS")
+	}
+	if err := b.SaveMacOpenSDKConfig(value); err != nil {
+		return opensdk.Result{}, err
+	}
+	ctx := b.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	output, err := b.svc.Call(ctx, "launch_published_mac", map[string]any{})
+	if err != nil {
+		return opensdk.Result{}, err
+	}
+	result, ok := output.(opensdk.Result)
+	if !ok {
+		return opensdk.Result{}, fmt.Errorf("PC OpenSDK 返回了未知结果类型 %T", output)
+	}
+	b.logf("已向默认浏览器交接获权 HTTPS 页面（目标原始 ID %s）；SDK 与首屏状态尚未观测", result.Target)
+	return result, nil
+}
 
 func (b *Backend) OpenWeChat() error {
 	if goruntime.GOOS != "darwin" {

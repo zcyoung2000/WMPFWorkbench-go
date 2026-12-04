@@ -1,6 +1,7 @@
 // Package darwin provides the supported macOS boundary: read-only discovery of
 // the public WeChat app bundle, a normal user-directed open action, and explicit
-// loopback DevTools connections. It does not load or inject into WeChat.
+// loopback DevTools connections. It never injects into or attaches to a running
+// WeChat process.
 package darwin
 
 import (
@@ -15,14 +16,45 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"wmpfworkbench/internal/opensdk"
 )
 
-type Runtime struct{}
+type Runtime struct {
+	openURL func(context.Context, string) error
+}
 
 func NewRuntime() *Runtime { return &Runtime{} }
 
+func (r *Runtime) LaunchPublished(ctx context.Context, value opensdk.Config) (opensdk.Result, error) {
+	if err := opensdk.ValidateConfig(value); err != nil {
+		return opensdk.Result{}, err
+	}
+	result, err := opensdk.Launch(value)
+	if err != nil {
+		return opensdk.Result{}, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if r.openURL != nil {
+		err = r.openURL(ctx, result.HandoffURL)
+	} else {
+		err = exec.CommandContext(ctx, "/usr/bin/open", result.HandoffURL).Run()
+	}
+	if err != nil {
+		return opensdk.Result{}, fmt.Errorf("打开配置的 HTTPS 业务页面失败: %w", err)
+	}
+	result.Stage = "browser_open_requested"
+	result.Message = "已请求默认浏览器打开配置的获权 HTTPS 页面。目标参数仅在 fragment；页面 helper 清除 fragment 后才向同源服务端申请一次性 ticket 并调用官方 SDK。工作台不会观察 SDK 返回、目标身份或首屏。"
+	result.HandoffURL = ""
+	return result, nil
+}
+
 func (r *Runtime) Launch(context.Context, string, string, int, *bool) (any, error) {
-	return nil, errors.New("macOS 当前不支持工作台直接启动发布小程序；请先在正常微信客户端中手动打开目标，再连接其已授权的本机 DevTools 端点。官方 OpenSDK 需获权网站应用与一次性 ticket，当前未配置")
+	return nil, errors.New("macOS 不支持通过 Windows 独立宿主接口启动小程序；已获权的网站可配置 OpenSDK 页面交接后使用 launch_published_mac，目标首屏仍需在客户端单独验收")
 }
 
 func (r *Runtime) NativeLaunch(ctx context.Context, _ string, _ string, _ int, _ *bool) (any, error) {
@@ -43,6 +75,8 @@ func (r *Runtime) ToolAvailable(name string) bool {
 	case "runtime_status", "search_mini_programs", "cdp_connect", "cdp_local_targets",
 		"cdp_evaluate", "cdp_send", "cdp_events", "cdp_scripts", "decrypt_wxapkg":
 		return true
+	case "launch_published_mac":
+		return runtime.GOOS == "darwin"
 	default:
 		return false
 	}
@@ -64,8 +98,8 @@ func (r *Runtime) Capabilities() []Capability {
 		{ID: "environment", Status: "available", Detail: "只读检查公开 WeChat.app / AppEx bundle 元数据"},
 		{ID: "open_wechat", Status: "available", Detail: "由用户点击后调用 macOS open 激活正常微信客户端"},
 		{ID: "cdp_attach", Status: "conditional", Detail: "仅支持用户显式提供的本机 loopback DevTools / LanDebug 端点；功能取决于目标授权与实际协议"},
-		{ID: "launch_published", Status: "unavailable", Detail: "尚无获权 PC OpenSDK 网站应用 HTTPS origin、ticket 与目标原始 ID"},
-		{ID: "independent_host", Status: "unverified", Detail: "静态确认 GetBrowsingService/FlueMain 导出；REA 记录 185 个 init-offset 和 1 个 mod-term 入口。构造器副作用、Mac ABI、授权、IPC 与首屏均未验证，因此不动态加载闭源引擎"},
+		{ID: "launch_published", Status: "conditional", Detail: "可配置获权网站应用 HTTPS origin、同源 ticket 路由、网站 AppID、目标原始 ID 与启动页；真实 SDK 调用仍须网站端集成、账号授权和客户端权限"},
+		{ID: "independent_host", Status: "probe_only", Detail: "隔离 helper 对经版本与签名核验的公开 Resources 载荷完成 dlopen，静态核实后仅调用一次 GetBrowsingService 无参入口并取得非空不透明指针；未解引用/析构对象或调用未知 C++ 方法，登录、授权、IPC 与目标首屏仍未验证"},
 		{ID: "offline_package", Status: "available_with_limits", Detail: "仅处理用户显式选择的 wxapkg 文件或目录；V1MMWX 可用用户提供的 AppID 解密，明文包可直接解包。源码反编译/工程结构恢复不在此能力内"},
 	}
 }

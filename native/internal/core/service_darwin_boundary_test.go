@@ -14,10 +14,57 @@ import (
 
 	"github.com/gorilla/websocket"
 	"wmpfworkbench/internal/app"
+	"wmpfworkbench/internal/cdp"
+	"wmpfworkbench/internal/config"
 	"wmpfworkbench/internal/darwin"
 	"wmpfworkbench/internal/launch"
+	"wmpfworkbench/internal/opensdk"
 	"wmpfworkbench/internal/wxapkgfile"
 )
+
+func TestDarwinPublishedLaunchToolUsesSavedValidatedWebsiteSettings(t *testing.T) {
+	root := t.TempDir()
+	configStore := config.New(filepath.Join(root, "config.json"))
+	_, err := configStore.Update(context.Background(), map[string]any{
+		"mac_opensdk_origin":          "https://console.example.test",
+		"mac_opensdk_ticket_endpoint": "/api/ticket",
+		"mac_opensdk_launch_page":     "/tools/launch",
+		"mac_opensdk_website_app_id":  "wxd930ea5d5a258f4f",
+		"mac_opensdk_original_id":     "gh_0123456789abcdef",
+		"mac_opensdk_path":            "pages/home/index",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fixturePublishedLauncher{}
+	svc := &Service{Runtime: fake, Config: configStore}
+	if !svc.ToolAvailable("launch_published_mac") {
+		t.Fatal("published handoff tool should be available on macOS")
+	}
+	result, err := svc.Call(context.Background(), "launch_published_mac", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.config.OriginalID != "gh_0123456789abcdef" || fake.config.WebsiteAppID != "wxd930ea5d5a258f4f" || fake.config.Path != "pages/home/index" {
+		t.Fatalf("saved launch configuration not passed to runtime: %+v", fake.config)
+	}
+	if result.(opensdk.Result).Stage != "browser_open_requested" {
+		t.Fatalf("unexpected result: %#v", result)
+	}
+}
+
+type fixturePublishedLauncher struct{ config opensdk.Config }
+
+func (f *fixturePublishedLauncher) LaunchPublished(_ context.Context, value opensdk.Config) (opensdk.Result, error) {
+	f.config = value
+	return opensdk.Result{Stage: "browser_open_requested", SDKResult: "not_observed", Target: value.OriginalID}, nil
+}
+func (*fixturePublishedLauncher) Launch(context.Context, string, string, int, *bool) (any, error) {
+	return nil, nil
+}
+func (*fixturePublishedLauncher) CloseSession(context.Context, string) (any, error) { return nil, nil }
+func (*fixturePublishedLauncher) Sessions() []map[string]any                        { return nil }
+func (*fixturePublishedLauncher) Close()                                            {}
 
 func TestDarwinCDPUsesExplicitLoopbackFixtureAndDisconnectsOnlySocket(t *testing.T) {
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
@@ -73,6 +120,124 @@ func TestDarwinCDPUsesExplicitLoopbackFixtureAndDisconnectsOnlySocket(t *testing
 	closed := svc.DisconnectCDP()
 	if closed["target_process_stopped"] != false || svc.ConnectionStatus()["connected"] != false {
 		t.Fatalf("disconnect should close only our socket: %#v", closed)
+	}
+	svc.Close()
+}
+
+func TestDarwinCDPHTTPDiscoveryAndCapabilityFixture(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/json/version":
+			_ = json.NewEncoder(w).Encode(map[string]any{"Browser": "Fixture CDP/1.0"})
+		case "/json/list":
+			wsURL := "ws" + server.URL[len("http"):] + "/devtools/page/fixture"
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"id": "fixture", "type": "page", "title": "Authorized fixture", "url": "https://console.example.test/app",
+				"webSocketDebuggerUrl": wsURL,
+			}})
+		case "/devtools/page/fixture":
+			conn, err := upgrader.Upgrade(w, req, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			for {
+				var message struct {
+					ID     int64          `json:"id"`
+					Method string         `json:"method"`
+					Params map[string]any `json:"params"`
+				}
+				if err := conn.ReadJSON(&message); err != nil {
+					return
+				}
+				result := map[string]any{}
+				if message.Method == "Runtime.evaluate" {
+					value := any("FixtureUserAgent")
+					typ := "string"
+					if message.Params["expression"] == "6*7" {
+						value, typ = float64(42), "number"
+					}
+					result["result"] = map[string]any{"type": typ, "value": value}
+				}
+				if message.Method == "Debugger.getScriptSource" {
+					result["scriptSource"] = "console.log('fixture')"
+				}
+				if err := conn.WriteJSON(map[string]any{"id": message.ID, "result": result}); err != nil {
+					return
+				}
+				var event map[string]any
+				switch message.Method {
+				case "Runtime.enable":
+					event = map[string]any{"method": "Runtime.consoleAPICalled", "params": map[string]any{"type": "log"}}
+				case "Debugger.enable":
+					event = map[string]any{"method": "Debugger.scriptParsed", "params": map[string]any{"scriptId": "1", "url": "https://console.example.test/app.js"}}
+				case "Network.enable":
+					event = map[string]any{"method": "Network.requestWillBeSent", "params": map[string]any{"requestId": "1", "request": map[string]any{"url": "https://console.example.test/api"}}}
+				}
+				if event != nil {
+					if err := conn.WriteJSON(event); err != nil {
+						return
+					}
+				}
+			}
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	defer server.Close()
+
+	svc := &Service{Runtime: darwin.NewRuntime()}
+	discovered, err := svc.Call(context.Background(), "cdp_local_targets", map[string]any{"base": server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discovered.(map[string]any)["version"].(map[string]any)["Browser"] != "Fixture CDP/1.0" {
+		t.Fatalf("unexpected discovery result: %#v", discovered)
+	}
+	connected, err := svc.Call(context.Background(), "cdp_connect", map[string]any{"base": server.URL, "target_substr": "Authorized fixture"})
+	if err != nil || connected.(map[string]any)["ok"] != true {
+		t.Fatalf("CDP handshake failed: result=%#v err=%v", connected, err)
+	}
+	for _, method := range []string{"Runtime.enable", "Debugger.enable", "Network.enable"} {
+		if _, err := svc.Call(context.Background(), "cdp_send", map[string]any{"method": method, "params_json": "{}"}); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	evaluated, err := svc.Call(context.Background(), "cdp_evaluate", map[string]any{"expression": "6*7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var eval map[string]any
+	if err := json.Unmarshal(evaluated.(json.RawMessage), &eval); err != nil || eval["result"].(map[string]any)["value"] != float64(42) {
+		t.Fatalf("Runtime.evaluate fixture failed: %#v err=%v", eval, err)
+	}
+	pageValue, err := svc.Call(context.Background(), "cdp_events", map[string]any{"limit": 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := pageValue.(cdp.Page)
+	seen := map[string]bool{}
+	for _, event := range page.Events {
+		seen[event["method"].(string)] = true
+	}
+	for _, method := range []string{"Runtime.consoleAPICalled", "Debugger.scriptParsed", "Network.requestWillBeSent"} {
+		if !seen[method] {
+			t.Errorf("missing captured %s event: %#v", method, page.Events)
+		}
+	}
+	scriptsValue, err := svc.Call(context.Background(), "cdp_scripts", map[string]any{})
+	if err != nil || scriptsValue.(map[string]any)["count"] != 1 {
+		t.Fatalf("script inventory failed: result=%#v err=%v", scriptsValue, err)
+	}
+	sourceValue, err := svc.Call(context.Background(), "cdp_scripts", map[string]any{"script_id": "1", "offset": 0, "max_bytes": 40000})
+	if err != nil || sourceValue.(map[string]any)["scriptSource"] != "console.log('fixture')" {
+		t.Fatalf("script source retrieval failed: result=%#v err=%v", sourceValue, err)
+	}
+	closed := svc.DisconnectCDP()
+	if closed["target_process_stopped"] != false {
+		t.Fatalf("disconnect must close only the owned fixture socket: %#v", closed)
 	}
 	svc.Close()
 }

@@ -22,7 +22,10 @@ func Defaults() Values {
 	return Values{
 		"disabled_tools": []string{}, "selected_account": "", "login_url": "", "login_token": "",
 		"mcp_port": 18767, "login_port": 18766, "mcp_token": "", "mcp_enabled": true,
-		"mcp_bind":  "127.0.0.1",
+		"mcp_bind":           "127.0.0.1",
+		"mac_opensdk_origin": "", "mac_opensdk_ticket_endpoint": "/api/pc-opensdk/ticket",
+		"mac_opensdk_launch_page": "/tools/wmpf-launch", "mac_opensdk_website_app_id": "",
+		"mac_opensdk_original_id": "", "mac_opensdk_path": "",
 		"auth_mode": "managed", "auto_start": true, "hide_miniapp_window": false, "tool_catalog_version": 3,
 		// wxapkg-dump sidecar: login + arbitrary mini-program package export.
 		"login_mode": "dump", "dump_port": 8788, "dump_export_dir": "", "dump_exe": "", "dump_workspace": "", "dump_admin_key": "", "remote_home": "",

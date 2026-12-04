@@ -1,10 +1,38 @@
 package darwin
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+
+	"wmpfworkbench/internal/opensdk"
 )
+
+func TestLaunchPublishedMacUsesValidatedHTTPSHandoffAndReportsOnlyBrowserRequest(t *testing.T) {
+	config := opensdk.Config{
+		Origin: "https://console.example.test", TicketEndpoint: "/api/ticket",
+		LaunchPage: "/tools/launch", WebsiteAppID: "wxd930ea5d5a258f4f",
+		OriginalID: "gh_0123456789abcdef", Path: "pages/home/index",
+	}
+	var opened string
+	r := &Runtime{openURL: func(_ context.Context, value string) error { opened = value; return nil }}
+	result, err := r.LaunchPublished(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(opened, "https://console.example.test/tools/launch#wmpf_launch=") {
+		t.Fatalf("expected same-origin HTTPS handoff, got %q", opened)
+	}
+	if result.Stage != "browser_open_requested" || result.SDKResult != "not_observed" || result.HandoffURL != "" {
+		t.Fatalf("unexpected handoff status: %+v", result)
+	}
+	if r.ToolAvailable("launch_published_mac") != (runtime.GOOS == "darwin") {
+		t.Fatal("MCP handoff tool availability must follow the host platform")
+	}
+}
 
 func TestDiscoverAtReadsOnlyBundleMetadataAndEngineCandidates(t *testing.T) {
 	root := t.TempDir()

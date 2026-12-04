@@ -11,6 +11,7 @@ import (
 	"wmpfworkbench/contract"
 	"wmpfworkbench/internal/app"
 	"wmpfworkbench/internal/core"
+	"wmpfworkbench/internal/opensdk"
 )
 
 func fixtureBackend(t *testing.T) *Backend {
@@ -119,6 +120,36 @@ func TestSessionsStartsEmpty(t *testing.T) {
 	b := fixtureBackend(t)
 	if rows := b.Sessions(); len(rows) != 0 {
 		t.Fatal("fresh service must have no sessions", rows)
+	}
+}
+
+func TestMacOpenSDKConfigRoundTripsOnlyValidatedPublicLaunchSettings(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS-only backend configuration")
+	}
+	b := fixtureBackend(t)
+	want := opensdk.Config{
+		Origin:         "https://console.example.test",
+		TicketEndpoint: "/api/wmpf-ticket",
+		LaunchPage:     "/wmpf/launch",
+		WebsiteAppID:   "wxd930ea5d5a258f4f", OriginalID: "gh_0123456789abcdef", Path: "pages/home/index",
+	}
+	if err := b.SaveMacOpenSDKConfig(want); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.MacOpenSDKConfig(); got != want {
+		t.Fatalf("OpenSDK config round trip mismatch: got %+v, want %+v", got, want)
+	}
+	if _, err := b.svc.Config.Read(); err != nil {
+		t.Fatal(err)
+	}
+	invalid := want
+	invalid.Origin = "wails://localhost"
+	if err := b.SaveMacOpenSDKConfig(invalid); err == nil {
+		t.Fatal("untrusted local origin must not be persisted")
+	}
+	if got := b.MacOpenSDKConfig(); got != want {
+		t.Fatalf("invalid config changed saved values: got %+v", got)
 	}
 }
 

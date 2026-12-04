@@ -42,7 +42,7 @@
 
 ## macOS 原生预览版
 
-macOS 有独立的 Darwin 原生构建链与简化界面，不经过虚拟机、Wine 或远程 Windows。其运行能力与 Windows 独立 WMPF 宿主不同：本机环境发现、手动打开微信、显式 loopback 调试连接、经配置的获权 HTTPS 页面交接、沙箱内的本机引擎最小工厂探针（返回非空对象；只读核对两个范围字段和最多八个候选代码地址，未调用它们；尚未创建/运行小程序）和用户明确提供的 wxapkg 副本解析/解密/安全解包已实现；真实 OpenSDK 授权与 SDK 返回、真实 Mac 调试端点、独立小程序宿主、目标首屏和 JS/XML 源码反编译仍未验收。详见 [macOS 原生版说明](docs/macos.md)。
+macOS 有独立的 Darwin 原生构建链与简化界面，不经过虚拟机、Wine 或远程 Windows。其运行能力与 Windows 独立 WMPF 宿主不同：本机环境发现、手动打开微信、显式 loopback 调试连接、经配置的获权 HTTPS 页面交接、沙箱内的本机引擎最小工厂探针（返回非空对象；按固定版本核对两个 vtable address point、主表前 8 项及 `QueryInterface` 首项；contract 模式另核对两个版本 leaf 与空输出拒绝路径；尚未创建/运行小程序）和用户明确提供的 wxapkg 副本解析/解密/安全解包已实现；真实 OpenSDK 授权与 SDK 返回、真实 Mac 调试端点、独立小程序宿主、目标首屏和 JS/XML 源码反编译仍未验收。详见 [macOS 原生版说明](docs/macos.md)。
 
 
 ```bash
@@ -345,7 +345,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\build-release.ps1
 - `f27` 启动信封由应用宝服务端签发，本项目不含也无法生成服务端密钥；直启流程仍需应用宝服务端签发。
 - WMPF Runtime 版本与文件 SHA 精确绑定，其他版本不能替代；请从专用运行库仓库获取匹配版本。
 - 部分小程序的 worker、插件与媒体能力以实际兼容情况为准；还原产物是运行时结果，不等同官方工程。
-- Windows 独立宿主仅支持 Windows x64。macOS 原生预览版支持 arm64 本机构建；不支持虚拟机、Wine 或远程 Windows 转接。macOS 不复用 Windows runtime/host/worker：目前可交接到获权 HTTPS PC OpenSDK 页面；沙箱探针已观察到公开引擎 factory 返回非空对象，并只读核对其前两个指针字段与最多八个候选代码地址；候选地址用途与 ABI 未确定且没有调用，故尚未验收真实 SDK 调用、小程序自动启动后首屏、真实调试入口或独立小程序宿主。
+- Windows 独立宿主仅支持 Windows x64。macOS 原生预览版支持 arm64 本机构建；不支持虚拟机、Wine 或远程 Windows 转接。macOS 不复用 Windows runtime/host/worker：目前可交接到获权 HTTPS PC OpenSDK 页面；沙箱探针已观察到公开引擎 factory 返回非空对象，并按固定版本核对双 vtable address point、主表前 8 项及 `QueryInterface` 首项；contract 模式另验证两个版本 leaf 和 `QueryInterface` 的 `x2=NULL` 拒绝返回 32 位 `-1`。这些是受限 ABI 契约证据，不等于服务 ready、真实 SDK 调用、小程序自动启动后首屏、真实调试入口或独立小程序宿主；未知成功接口、初始化、析构和生命周期仍未调用/恢复。
 
 ---
 

@@ -44,7 +44,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
 | 手动小程序启动 | 外部操作 | 在微信里由用户自己打开有权测试的目标；工作台不把“请求打开”冒充“窗口/首屏 ready” |
 | DevTools/LanDebug 连接 | 有条件 | 连接用户显式输入的 `127.0.0.1` / `[::1]` HTTP(S) 或 WebSocket endpoint；不扫描端口，只管理工作台建立的 CDP socket。真实 Mac 微信调试端点未验收 |
 | PC OpenSDK 网页交接 | 有条件：HTTPS 页面适配器 | 用户点击后，工作台请求 macOS 默认浏览器打开配置的 HTTPS 页面；仓库提供需由网站方部署的 helper，页面等待官方 SDK ready、先清除 fragment、再向同源业务后端取一次性 ticket 并调用 SDK。本机未配置或实测网站权限、ticket 服务、SDK 返回或目标首屏；请求打开页面不代表浏览器、SDK 或小程序已成功 |
-| 独立 WMPF 宿主 | ABI 探针阶段 | 对版本/签名核验的本机公开 AppEx 载荷做受限 `dlopen`，并在隔离 helper 内调用一次经 arm64 静态核对的无参 `GetBrowsingService`；观察到非空指针。仅读取对象前两个指针字段，核对它们描述的只读 image 内范围，并读取范围前 8 个可执行指针；构造代码显示此二字段范围跨 `0xf8` 字节，但未证明其类型或为 vtable。未调用任何候选项/析构对象。登录、IPC、会话及目标首屏未验证 | |
+| 独立 WMPF 宿主 | ABI 探针阶段 | 对版本/签名核验的本机公开 AppEx 载荷做受限 `dlopen`，并在隔离 helper 内调用一次经 arm64 静态核对的无参 `GetBrowsingService`；现在按固定版本验证双 vtable address point（主 `0xb4aedf8`、次 `0xb4aeef0`，间隔 `0xf8`）、主表前 8 项和 `QueryInterface` 首项 `0x974b1d0`。`--engine-contract-probe` 另验证两个版本 leaf（1667/26333）及 `x2=NULL` 的 `QueryInterface` 拒绝路径（32 位 -1）。这些是受限 ABI 契约证据，不是服务 ready、登录/IPC、会话、目标启动或首屏验收；未知槽、成功 QI、初始化和析构未调用 | |
 | 登录、在线搜索/导出 | macOS 工具不暴露 | 沿用 Windows Rust sidecar/登录身份链尚无本机验收；不会后台启动 PE sidecar |
 | 离线 wxapkg 解密 / 解包 | 有限可用 | 仅对用户显式选择的副本操作。明文包可直接检查/解包；V1MMWX 包需输入 AppID 后在私有临时文件解密。解包只写原始成员文件，不等于源码反编译或项目恢复 |
 | MCP | 可用（loopback） | HTTP MCP 仅允许 `127.0.0.1` 监听（GUI 和显式 CLI 都拒绝非 loopback）；GUI 自动启动也不会启用局域网监听。Darwin catalog 暴露使用已保存配置的 `launch_published_mac` 网页交接工具，以及本机可用的离线搜索、状态、CDP 与显式 wxapkg 副本工具；Windows 独立 `launch` 不在 macOS 开放 |
@@ -75,15 +75,15 @@ PC OpenSDK 配置是客户端到用户自有网站的交接适配器，不是客
 
 ### 受限独立宿主加载探针
 
-在自建临时 helper 中对公开 app 包内的引擎载荷做受限加载与最小工厂探针。复现实验：`bash native/helperprobe/run-macos-fixture.sh --engine-factory-probe`（仅动态加载和符号查询用 `--engine-dlopen-symbol-probe`）。此命令**不是纯静态检查**：`dlopen` 会运行 dylib/Mach-O 初始化代码；工厂调用还会执行其单例初始化。目标身份与研究证据严格绑定：WeChat 4.2.1、AppEx 短版本 2.5.9.26333 / build 9.26333，Resources Universal 文件 SHA-256 `c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736`，签名校验成功且 Team ID 为 `5A4RE8SF68`。脚本在 `dlopen` 前核对以上版本、文件摘要与代码签名；目标变更会安全退出，不使用旧版证据加载新版本。
+在自建临时 helper 中对公开 app 包内的引擎载荷做受限加载与最小工厂/契约探针。复现实验：`bash native/helperprobe/run-macos-fixture.sh --engine-factory-probe`（仅动态加载和符号查询用 `--engine-dlopen-symbol-probe`；版本 leaf 与 `QueryInterface` 空输出拒绝路径用 `--engine-contract-probe`）。此命令**不是纯静态检查**：`dlopen` 会运行 dylib/Mach-O 初始化代码；工厂调用还会执行其单例初始化。目标身份与研究证据严格绑定：WeChat 4.2.1、AppEx 短版本 2.5.9.26333 / build 9.26333，Resources Universal 文件 SHA-256 `c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736`，签名校验成功且 Team ID 为 `5A4RE8SF68`。脚本在 `dlopen` 前核对以上版本、文件摘要与代码签名；目标变更会安全退出，不使用旧版证据加载新版本。
 
 REA 原有两页 Evidence（`ev_9c73ea81d2e1275b3711bc9bbfc5f7239b0a7e85f00d4bc59b37b265356ea599`、`ev_452ba8a10e7e85ddb90fd8011bbe6e65a00ef7dccb0e083a057c515eed923bd0`）完整覆盖 186 项：185 个 arm64 `__TEXT,__init_offsets` 初始化入口和 1 个 `__DATA_CONST,__mod_term_func` 终结入口；均无符号名，位置/目标按 Mach-O offset table/chained fixup 解析到 `__TEXT,__text`。该计数本身不证明不可隔离。
 
-静态查看本机精确 arm64 export `_GetBrowsingService` 的 13 条指令：不读取调用方参数；若全局实例为空，调用 `0x1f0` 字节分配，再进入内部初始化函数，最后把全局指针放在 `x0` 返回。对这一最小 C ABI 入口，脚本在同一隔离 profile 中调用一次；工厂于 60 秒内返回非空指针。定向检查内部初始化函数又显示，它把对象首两个指针字段写为同一只读区域的起点与起点 `+0xf8`，并在对象 `+0x78` 处调用 pthread mutex 初始化相关函数。helper 在自身地址空间验证该范围及权限，并只读取前 8 个候选指针值（不读取其余范围）。输出范围起点及各候选代码 RVA，供离线静态比对。这两个数值构成地址范围，但字段的类型/用途未知，不能称为已识别的 vtable/接口或方法契约；mutex 初始化也不证明已知其销毁/生命周期约定。没有调用候选项、读取第三及后续对象字段或析构对象；不把非空 factory 结果等同于有效服务或可用宿主。
+静态查看本机精确 arm64 export `_GetBrowsingService` 的 13 条指令：不读取调用方参数；若全局实例为空，调用 `0x1f0` 字节分配，再进入内部初始化函数，最后把全局指针放在 `x0` 返回。对这一最小 C ABI 入口，脚本在同一隔离 profile 中调用一次；工厂于 60 秒内返回非空指针。定向检查构造函数显示对象 `+0/+8` 是两个 vtable address point：主表 RVA `0xb4aedf8`，次表 RVA `0xb4aeef0`（主表 `+0xf8`）。helper 核验两者属于目标 image、只读且可读取，读取主表前 8 项并确认第 0 项正是 `QueryInterface` RVA `0x974b1d0`；其余项只记录 image-relative RVA，不调用未知槽、成功接口、初始化或析构对象。该探针只证明版本绑定的有限布局和首项契约，不等于已恢复完整 C++ 类型、生命周期或可用宿主。
 
 同一公开导出表还列出 `_FlueMain` 和 `_GetAppletPublicLibVersion`；探针只查询地址，不调用它们。`_FlueMain` 的起始指令消费 `x0` / `x1` 并进入内部初始化，但其外部参数、回调、资源所有权与生命周期契约尚未核实，因此不猜签名、不调用。仓库的 `hostcpp/main.cpp` 依赖 Windows host DLL、Windows TLS 和子进程环境；不能把这些平台特定前置条件直接当作 Darwin ABI。
 
-动态探针先用自建 C dylib 验证沙箱：自有 fixture ABI `int(int,int)` 返回 42；探针拒绝空/零长度输入、地址溢出、源/目标未对齐、超出 16 项上限、不可读源、只读输出缓冲区以及源或目标跨 Mach VM region。fixture 构造器可写自己的临时目录，但尝试写同级目录、打开 `HOME`、创建 loopback 网络 socket 都被拒绝。逐次实际生效的 Seatbelt 规则由 [worker.sb.template](../native/helperprobe/worker.sb.template) 参数化生成：只准执行本轮自己编译的两个 helper，可读系统与公开 app 文件但拒绝 `/Users`、`/Volumes`、`/private/var/folders`、`/private/tmp`，只可写随机私有 worker scratch，且 `(deny default)` + `(deny network*)`；模板和脚本保存在仓库，临时规则、报告和 worker 进程在退出时清理。然后对指定 Resources 载荷执行 `dlopen(RTLD_LAZY|RTLD_LOCAL)`、查询两个导出并调用一次已核实的 `GetBrowsingService`。`dlopen` 与工厂都会动态执行代码，沙箱只限制可观察的 OS 能力，不能证明初始化副作用穷尽。没有加载/附加正在运行的微信进程，没有复制或签名闭源文件，也没有在 app 目录写入。返回非空仍不证明服务契约、登录/IPC、目标启动或业务首屏；沙箱拒绝的依赖可能让更深层路径失效。不要从符号名猜测虚表签名。
+动态探针先用自建 C dylib 验证沙箱：自有 fixture ABI `int(int,int)` 返回 42；探针拒绝空/零长度输入、地址溢出、源/目标未对齐、超出 16 项上限、不可读源、只读输出缓冲区以及源或目标跨 Mach VM region。fixture 构造器可写自己的临时目录，但尝试写同级目录、打开 `HOME`、创建 loopback 网络 socket 都被拒绝。逐次实际生效的 Seatbelt 规则由 [worker.sb.template](../native/helperprobe/worker.sb.template) 参数化生成：只准执行本轮自己编译的两个 helper，可读系统与公开 app 文件但拒绝 `/Users`、`/Volumes`、`/private/var/folders`、`/private/tmp`，只可写随机私有 worker scratch，且 `(deny default)` + `(deny network*)`；模板和脚本保存在仓库，临时规则、报告和 worker 进程在退出时清理。然后对指定 Resources 载荷执行 `dlopen(RTLD_LAZY|RTLD_LOCAL)`、查询导出并按上述版本契约验证。`dlopen` 与工厂都会动态执行代码，沙箱只限制可观察的 OS 能力，不能证明初始化副作用穷尽。没有加载/附加正在运行的微信进程，没有复制或签名闭源文件，也没有在 app 目录写入。返回非空、版本 leaf 数值或 `QueryInterface` 的空输出拒绝均不证明服务 ready、登录/IPC、目标启动或业务首屏；沙箱拒绝的依赖可能让更深层路径失效。不要从符号名猜测其他虚表签名。
 
 CLI/MCP 的 `cdp_connect` 接受同样的 loopback 限制。Mac 上不提供 launch、登录服务、下载、账号操作、`taskkill` 或 Windows 进程树管理。
 
@@ -97,6 +97,6 @@ CLI/MCP 的 `cdp_connect` 接受同样的 loopback 限制。Mac 上不提供 lau
 
 1. 网站应用开通 PC OpenSDK 权限后，验证官方 HTTPS 页面、服务端一次性 ticket、目标原始 ID、进程签名和实际 Mac 客户端行为；通过前不启用自动拉起。
 2. 获得一个合法、可重复的本机 DevTools/LanDebug 测试端点后，用真实 fixture-like target 验收 `Runtime.evaluate`、console、脚本与 Network 各自能力；不把一个能力推及其他能力。
-3. 对独立宿主继续做有界接口契约研究；factory 已在限制沙箱内返回非空指针，并读到对象首两个指针字段所描述的 `0xf8` 字节范围。类型、候选指针用途、真实 ABI/生命周期、受限服务依赖、会话创建与回收仍未知。下一步优先追踪已确认的初始化/调用点与构造代码；不读取第三及后续对象字段、不调用候选项、不假定其为虚表。现有静态 Evidence 完整覆盖 185 个初始化入口及 1 个终结入口，数量不是单独的阻断依据。
+3. 对独立宿主继续做有界接口契约研究；当前 helper 已在限制沙箱内验证版本 leaf、双 vtable address point、主表前缀及 `QueryInterface` 的 `x2=NULL` 拒绝路径。类型的完整继承树、成功接口的 ABI/生命周期、异步任务/TLS/handler 前置条件、会话创建与回收仍未知。下一步优先追踪已确认的初始化/调用点、任务派发和 handler 契约；不调用成功 QI 分支、其他候选槽、初始化或析构，不读取第三及后续对象字段。现有静态 Evidence 完整覆盖 185 个初始化入口及 1 个终结入口，数量不是单独的阻断依据。
 4. 分开实现并验收 V1/V2 JS/XML 反编译、分包/插件映射和项目脚手架；当前只完成自建 wxapkg fixture 的校验、解密和原始文件提取。
 5. 在 Intel Mac 单独构建并运行 x86_64 `.app`；签名、公证和正式分发需要用户自己的 Developer ID 团队及权限。

@@ -1,6 +1,6 @@
 # 自有隔离 helper 实验
 
-此实验只构建并运行仓库自己的 C dylib 与 helper。可选的 engine 阶段会在独立、自限时的子进程里加载**本机已经安装的公开 WeChat.app bundle 文件**；factory 模式只调用一次经过 arm64 反汇编核对的 `GetBrowsingService` 无参入口。对返回值只做有界、只读的映射/权限/image 检查及最多 8 个指针项读取；不调用其 C++ 方法或任何表项、不析构对象，也不启动小程序。不会复制其闭源二进制，不附加或注入正在运行的微信进程。
+此实验只构建并运行仓库自己的 C dylib 与 helper。可选的 engine 阶段会在独立、自限时的子进程里加载**本机已经安装的公开 WeChat.app bundle 文件**；factory 模式只调用一次经过 arm64 反汇编核对的 `GetBrowsingService` 无参入口。返回对象只按目标版本契约读取两个 vtable address point 和有限方法前缀；contract 模式另核验两个无状态版本导出，并只调用主表 `QueryInterface` 的已验证 `x2=NULL` 拒绝路径。不调用未知 C++ 方法/析构对象、不启动小程序。不会复制其闭源二进制，不附加或注入正在运行的微信进程。
 
 ## 可复现实验
 
@@ -8,9 +8,10 @@
 bash native/helperprobe/run-macos-fixture.sh
 bash native/helperprobe/run-macos-fixture.sh --engine-dlopen-symbol-probe
 bash native/helperprobe/run-macos-fixture.sh --engine-factory-probe
+bash native/helperprobe/run-macos-fixture.sh --engine-contract-probe
 ```
 
-后两条都先做自建 fixture，再核对本机 app 与引擎身份：WeChat 4.2.1、AppEx `CFBundleShortVersionString=2.5.9.26333`、`CFBundleVersion=9.26333`、资源映像 SHA-256 `c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736`，并要求 Apple `codesign --verify --strict` 通过、签名 identifier `com.tencent.flue.framework` 与 Team ID `5A4RE8SF68` 匹配。身份不符时拒绝加载。目标来自公开 Resources 路径，而不是 Frameworks 下的同名小壳。`--engine-dlopen-symbol-probe` 只检查加载和导出；`--engine-factory-probe` 另多调用一次 `GetBrowsingService`。
+后三条都先做自建 fixture，再核对本机 app 与引擎身份：WeChat 4.2.1、AppEx `CFBundleShortVersionString=2.5.9.26333`、`CFBundleVersion=9.26333`、资源映像 SHA-256 `c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736`，并要求 Apple `codesign --verify --strict` 通过、签名 identifier `com.tencent.flue.framework` 与 Team ID `5A4RE8SF68` 匹配。身份不符时拒绝加载。目标来自公开 Resources 路径，而不是 Frameworks 下的同名小壳。`--engine-dlopen-symbol-probe` 只检查加载和导出；`--engine-factory-probe` 另多调用一次 `GetBrowsingService`，读取版本固定的双 address point 及主表前 8 项，但不调用未知槽；`--engine-contract-probe` 在同一校验后调用两个无状态版本导出，并只执行主表首项 `QueryInterface` 的固定名称、空输出拒绝路径，期望 32 位 `-1`。
 
 ## 沙箱边界
 
@@ -23,8 +24,10 @@ bash native/helperprobe/run-macos-fixture.sh --engine-factory-probe
 - 自建 dylib 的构造器在 worker 内成功写入标记；明确定义的 C ABI `int(int,int)` 调用返回 42。
 - 同一构造器尝试在 worker 外创建文件、读取 `$HOME` 和创建 loopback UDP socket，均收到拒绝；fixture 进程退出后标记、报告、二进制、profile、父目录与子进程一并清理。
 - 自建 fixture 还验证探针拒绝空/零长度输入、地址溢出、源/目标未对齐、超出 16 项上限的读取、`PROT_NONE` 源区域、只读输出缓冲区，以及源或目标跨度跨 Mach VM region；只有源和目标跨度都各自完全处于单个适当权限的区域内才会使用 `mach_vm_read_overwrite`。
+- 自建 fixture 还以一个小型自有 vtable group 验证主/次 address point 的字段布局、次表前置 `-8/0` 元数据、只读权限、版本 leaf 和 `QueryInterface` 空输出拒绝的 32 位返回宽度；这只是自有 ABI 夹具，不是官方引擎的接口实现。
 - 版本匹配的公开 AppEx Resources 映像在同一 profile 中 `dlopen(RTLD_LAZY|RTLD_LOCAL)` 成功，`GetBrowsingService` / `FlueMain` 两个导出通过 `dlsym` 确认为存在，helper 正常退出。
-- arm64 静态反汇编显示 `GetBrowsingService` 不读取调用方参数；若内部单例为空，它为一个 `0x1f0` 字节对象分配空间并调用内部初始化，再将全局指针经 `x0` 返回。按这一最小 C ABI 观测，在同一限制 profile 内调用一次后，helper 报告 `factory_call=returned; result=non_null` 并在 60 秒内退出。随后只读对象前两个指针字段；静态构造函数将它们写成同一只读区域的起点和起点 `+0xf8`，并在对象 `+0x78` 处初始化 pthread mutex。helper 检查该范围的映像归属与权限，并只读取范围前 8 个候选指针项；仅对映射为可执行、同映像的项记录 image-relative RVA。此结果只说明有一个有界指针范围，不能据此认定为 vtable、接口类型、完整布局或方法契约；也不证明 mutex 的销毁/对象生命周期约定。没有调用这些项，也没有析构对象。
+- arm64 静态反汇编显示 `GetBrowsingService` 不读取调用方参数；若内部单例为空，它为一个 `0x1f0` 字节对象分配空间并调用内部初始化，再将全局指针经 `x0` 返回。按这一最小 C ABI 观测，在同一限制 profile 内调用一次后，helper 报告 `factory_call=returned; result=non_null` 并在 60 秒内退出。随后只读对象的两个 vtable address point：主表 RVA `0xb4aedf8`、次表 RVA `0xb4aeef0`，次表为主 address point `+0xf8`；校验两个 address point 只读、同属目标 image，并读取主表前 8 项。主表第 0 项精确匹配已核实的 `QueryInterface` RVA `0x974b1d0`，其余项只记录 image-relative RVA，不调用未知槽、不析构对象。
+- `--engine-contract-probe` 在同一版本、摘要、签名、沙箱校验后，先以指令指纹核验并调用无状态 `GetAppletPublicLibVersion`（返回 `1667`）和 `GetXwebVersion`（返回 `26333`）；再核验 `QueryInterface` 首项及 `0x974b354` 的空输出拒绝分支，只以有效固定名称 `IAppletManagerV3`、`x2=NULL` 调用，按 `int32_t` 验收 `-1`。这些数字是最小契约指纹，不是应用 ready、SDK ready、登录成功或首屏成功证明；成功 QI 分支、其他名称、其他槽、初始化、析构和业务接口均未调用。
 - **`dlopen` 和工厂调用都是动态执行行为**：会运行 dyld / 映像初始化及工厂初始化代码；受限加载不是纯静态分析，也不证明这些代码的全部副作用都已穷尽。只观察到进程返回、工厂非空与自有 fixture 的 OS 拒绝行为；没有观察登录、IPC、目标页面或生命周期。非空不透明指针不等于宿主可用。
 
 静态分析的初始化计数另由 REA Evidence 记录为 185 个 arm64 `__TEXT,__init_offsets` 项加 1 个 `__DATA_CONST,__mod_term_func` 项，完整分页覆盖；数量本身不是停工依据，也不替代动态副作用/ABI 证据。Windows `hostcpp/main.cpp` 的 typedef `void* (*)()` 只描述 Windows host 对其引擎版本的假设，**不能证明 macOS 同名符号的 ABI**。这次调用由该 Mac 二进制自己的 arm64 函数体与本地 ABI 约定支持，不从 Windows 声明推断。未确认返回对象的接口、生命周期与初始化副作用之前，只读取上述经范围/权限/image 验证的少量元数据，不访问其余对象字段、不调用任何方法或析构对象，也不调其他未知接口。

@@ -80,3 +80,35 @@ typedef struct {
 static const FixtureObject fixture_object = {fixture_vtable, UINT64_C(0x574d5046)};
 
 void *wmpf_fixture_object(void) { return (void *)&fixture_object; }
+
+int32_t wmpf_fixture_query_interface(void *self, const char *name, void *out) {
+    (void)self;
+    (void)name;
+    return out == NULL ? INT32_C(-1) : INT32_C(0);
+}
+
+void wmpf_fixture_secondary_entry(void) {}
+
+typedef struct {
+    const uintptr_t *primary_address_point;
+    const uintptr_t *secondary_address_point;
+} FixtureContractObject;
+
+static const uintptr_t fixture_vtable_group[] = {
+    (uintptr_t)wmpf_fixture_query_interface,
+    (uintptr_t)wmpf_fixture_secondary_entry,
+    UINTPTR_MAX - 7,
+    0,
+    (uintptr_t)wmpf_fixture_secondary_entry,
+};
+static const FixtureContractObject fixture_contract_object = {
+    &fixture_vtable_group[0],
+    &fixture_vtable_group[4],
+};
+
+uint32_t wmpf_fixture_applet_version(void) { return UINT32_C(1667); }
+uint32_t wmpf_fixture_xweb_version(void) { return UINT32_C(26333); }
+
+void *wmpf_fixture_contract_object(void) {
+    return (void *)&fixture_contract_object;
+}

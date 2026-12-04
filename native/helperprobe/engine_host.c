@@ -2,6 +2,7 @@
 #include "memory_probe.h"
 #include <inttypes.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,21 +12,144 @@ static const char engine_path[] =
     "/Applications/WeChat.app/Contents/MacOS/WeChatAppEx.app/Contents/Resources/"
     "WeChatAppEx Framework.framework/Versions/C/WeChatAppEx Framework";
 
+static const uintptr_t kGetAppletPublicLibVersionRva = (uintptr_t)0x364d358;
+static const uintptr_t kGetXwebVersionRva = (uintptr_t)0x364d360;
+static const uintptr_t kPrimaryAddressPointRva = (uintptr_t)0xb4aedf8;
+static const uintptr_t kSecondaryAddressPointRva = (uintptr_t)0xb4aeef0;
+static const uintptr_t kQueryInterfaceRva = (uintptr_t)0x974b1d0;
+static const uintptr_t kQueryInterfaceNullOutRva = (uintptr_t)0x974b354;
+static const uintptr_t kAddressPointSpan = (uintptr_t)0xf8;
+
+static const unsigned char kGetAppletPublicLibVersionBytes[] =
+    {0x60, 0xd0, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6};
+static const unsigned char kGetXwebVersionBytes[] =
+    {0xa0, 0xdb, 0x8c, 0x52, 0xc0, 0x03, 0x5f, 0xd6};
+static const unsigned char kQueryInterfaceEntryBytes[] =
+    {0x22, 0x0c, 0x00, 0xb4};
+static const unsigned char kQueryInterfaceNullOutBytes[] =
+    {0x00, 0x00, 0x80, 0x12, 0xc0, 0x03, 0x5f, 0xd6};
+
+typedef uint32_t (*version_function_t)(void);
+typedef int32_t (*query_interface_function_t)(void *, const char *, void *);
+
 static void report_fatal_signal(int signal_number) {
     static const char message[] = "factory_signal=abnormal termination\n";
     (void)write(STDERR_FILENO, message, sizeof(message) - 1);
     _exit(128 + signal_number);
 }
 
+static int same_image(void *address, void *reference, Dl_info *address_image) {
+    Dl_info reference_image;
+    Dl_info local_image;
+    Dl_info *target_image = address_image == NULL ? &local_image : address_image;
+    if (address == NULL || reference == NULL ||
+        dladdr(address, target_image) == 0 || dladdr(reference, &reference_image) == 0) {
+        return 0;
+    }
+    return target_image->dli_fbase != NULL &&
+           target_image->dli_fbase == reference_image.dli_fbase;
+}
+
+static int address_has_rva(void *address, const Dl_info *image, uintptr_t rva) {
+    if (address == NULL || image == NULL || image->dli_fbase == NULL) {
+        return 0;
+    }
+    const uintptr_t base = (uintptr_t)image->dli_fbase;
+    return rva <= UINTPTR_MAX - base &&
+           (uintptr_t)address == base + rva;
+}
+
+static int read_code_fingerprint(void *address, const Dl_info *engine_image,
+                                 uintptr_t expected_rva,
+                                 const unsigned char *expected, size_t length) {
+    Dl_info target_image;
+    uintptr_t aligned;
+    size_t offset;
+    size_t word_count;
+    uintptr_t words[2] = {0, 0};
+    unsigned char actual[sizeof(words)];
+    vm_prot_t protection = 0;
+
+    if (length == 0 || length > sizeof(actual) ||
+        dladdr(address, &target_image) == 0 ||
+        target_image.dli_fbase != engine_image->dli_fbase ||
+        !address_has_rva(address, engine_image, expected_rva)) {
+        return 0;
+    }
+    protection = 0;
+    aligned = (uintptr_t)address & ~(sizeof(uintptr_t) - 1);
+    offset = (size_t)((uintptr_t)address - aligned);
+    if (offset > sizeof(actual) || length > sizeof(actual) - offset) {
+        return 0;
+    }
+    word_count = (offset + length + sizeof(uintptr_t) - 1) / sizeof(uintptr_t);
+    if (word_count == 0 || word_count > 2 ||
+        wmpf_read_pointer_array((const void *)aligned, words, word_count,
+                                &protection) != KERN_SUCCESS ||
+        (protection & VM_PROT_EXECUTE) == 0) {
+        return 0;
+    }
+    memcpy(actual, words, word_count * sizeof(uintptr_t));
+    return memcmp(actual + offset, expected, length) == 0;
+}
+
+static int verify_leaf_export(void *symbol, void *factory_symbol,
+                              const Dl_info *engine_image, uintptr_t expected_rva,
+                              const unsigned char *expected, size_t expected_length,
+                              const char *name, uint32_t expected_value,
+                              uint32_t *actual_value) {
+    union {
+        void *symbol;
+        version_function_t call;
+    } entrypoint = {.symbol = symbol};
+    if (symbol == NULL || !same_image(symbol, factory_symbol, NULL) ||
+        !read_code_fingerprint(symbol, engine_image, expected_rva, expected,
+                               expected_length)) {
+        fprintf(stderr, "contract_error=%s export address or fingerprint mismatch\n", name);
+        return 0;
+    }
+    *actual_value = entrypoint.call();
+    printf("%s_probe=verified; rva=0x%" PRIxPTR "; return_u32=%" PRIu32
+           "; expected_u32=%" PRIu32 "\n",
+           name, expected_rva, *actual_value, expected_value);
+    if (*actual_value != expected_value) {
+        fprintf(stderr, "contract_error=%s returned unexpected value\n", name);
+        return 0;
+    }
+    return 1;
+}
+
+static int verify_primary_method_prefix(const uintptr_t *methods, size_t count,
+                                        void *factory_symbol, const Dl_info *engine_image) {
+    if (count == 0 || methods[0] == 0 ||
+        !same_image((void *)methods[0], factory_symbol, NULL) ||
+        !address_has_rva((void *)methods[0], engine_image, kQueryInterfaceRva) ||
+        !read_code_fingerprint((void *)methods[0], engine_image, kQueryInterfaceRva,
+                               kQueryInterfaceEntryBytes,
+                               sizeof(kQueryInterfaceEntryBytes))) {
+        fprintf(stderr, "contract_error=primary QueryInterface entry validation failed\n");
+        return 0;
+    }
+    return 1;
+}
+
 int main(int argc, char **argv) {
-    int call_factory = argc == 2 && argv[1][0] == '-' && argv[1][1] == '-';
-    if (argc > 2 || (argc == 2 && !call_factory)) {
-        fprintf(stderr, "usage: engine-host [--call-browsing-factory]\n");
+    int call_factory = 0;
+    int contract_probe = 0;
+    if (argc > 2 || (argc == 2 && argv[1][0] != '-')) {
+        fprintf(stderr, "usage: engine-host [--call-browsing-factory|--contract-probe]\n");
         return 2;
     }
-    if (call_factory && strcmp(argv[1], "--call-browsing-factory") != 0) {
-        fprintf(stderr, "usage: engine-host [--call-browsing-factory]\n");
-        return 2;
+    if (argc == 2) {
+        if (strcmp(argv[1], "--call-browsing-factory") == 0) {
+            call_factory = 1;
+        } else if (strcmp(argv[1], "--contract-probe") == 0) {
+            call_factory = 1;
+            contract_probe = 1;
+        } else {
+            fprintf(stderr, "usage: engine-host [--call-browsing-factory|--contract-probe]\n");
+            return 2;
+        }
     }
 
     (void)signal(SIGABRT, report_fatal_signal);
@@ -60,10 +184,45 @@ int main(int argc, char **argv) {
         return 4;
     }
 
+    Dl_info factory_image;
+    if (dladdr(factory_symbol, &factory_image) == 0 || factory_image.dli_fbase == NULL) {
+        fprintf(stderr, "contract_error=factory image identity unavailable\n");
+        return 5;
+    }
+
+    if (contract_probe) {
+        dlerror();
+        void *applet_version_symbol = dlsym(handle, "GetAppletPublicLibVersion");
+        const char *applet_version_error = dlerror();
+        dlerror();
+        void *xweb_version_symbol = dlsym(handle, "GetXwebVersion");
+        const char *xweb_version_error = dlerror();
+        uint32_t applet_version = 0;
+        uint32_t xweb_version = 0;
+        if (applet_version_symbol == NULL || applet_version_error != NULL ||
+            xweb_version_symbol == NULL || xweb_version_error != NULL) {
+            fprintf(stderr, "contract_error=version export unavailable\n");
+            return 6;
+        }
+        if (!verify_leaf_export(applet_version_symbol, factory_symbol, &factory_image,
+                                kGetAppletPublicLibVersionRva,
+                                kGetAppletPublicLibVersionBytes,
+                                sizeof(kGetAppletPublicLibVersionBytes),
+                                "GetAppletPublicLibVersion", 1667, &applet_version) ||
+            !verify_leaf_export(xweb_version_symbol, factory_symbol, &factory_image,
+                                kGetXwebVersionRva, kGetXwebVersionBytes,
+                                sizeof(kGetXwebVersionBytes), "GetXwebVersion", 26333,
+                                &xweb_version)) {
+            return 7;
+        }
+        puts("version_values_are_leaf_contracts_only; no application-ready or SDK-ready claim");
+    }
+
     /* Static arm64 inspection of this exact export showed a no-argument
        pointer-returning C entry: it reads/initializes an internal singleton
-       and returns that pointer in x0. Treat its first two fields only as an
-       untyped pointer-range descriptor; inspect bounded metadata, never call an entry. */
+       and returns that pointer in x0. The first two fields are the primary
+       and secondary address points of a multiple-inheritance vtable group;
+       inspect bounded metadata, never call an unknown entry. */
     union {
         void *symbol;
         void *(*call)(void);
@@ -73,102 +232,120 @@ int main(int argc, char **argv) {
     void *result = entrypoint.call();
     printf("factory_call=returned; result=%s; object deliberately not destroyed; disposable process will exit\n",
            result == NULL ? "null" : "non_null");
-    if (result != NULL) {
-        Dl_info factory_image;
-        Dl_info first_word_image;
-        Dl_info range_end_image;
-        uintptr_t object_fields[2] = {0};
-        uintptr_t first_word = 0;
-        uintptr_t range_end = 0;
-        uintptr_t candidate_entries[8] = {0};
-        uint64_t range_bytes = 0;
-        vm_prot_t object_protection = 0;
-        vm_prot_t range_protection = 0;
-        vm_prot_t entries_protection = 0;
-        kern_return_t object_status = wmpf_read_pointer_array(
-            result, object_fields, 2, &object_protection);
-        kern_return_t range_status = KERN_FAILURE;
-        kern_return_t entries_status = KERN_FAILURE;
-        int range_valid = 0;
-        int range_same_image = 0;
-        int range_read_only = 0;
-        int entries_read_only = 0;
+    if (result == NULL) {
+        return 8;
+    }
 
-        if (object_status == KERN_SUCCESS) {
-            first_word = object_fields[0];
-            range_end = object_fields[1];
-            if (range_end > first_word) {
-                range_bytes = (uint64_t)(range_end - first_word);
-                range_valid = range_bytes >= 8 * sizeof(uintptr_t) &&
-                              range_bytes <= 0x1000;
-            }
-        }
-        if (object_status == KERN_SUCCESS && first_word != 0 && range_valid &&
-            dladdr(factory_symbol, &factory_image) != 0 &&
-            dladdr((void *)first_word, &first_word_image) != 0 &&
-            dladdr((void *)(range_end - 1), &range_end_image) != 0) {
-            range_same_image = factory_image.dli_fbase != NULL &&
-                               factory_image.dli_fbase == first_word_image.dli_fbase &&
-                               factory_image.dli_fbase == range_end_image.dli_fbase;
-            if (range_same_image) {
-                range_status = wmpf_query_readable_region(
-                    (const void *)first_word, (mach_vm_size_t)range_bytes,
-                    &range_protection);
-                range_read_only = range_status == KERN_SUCCESS &&
-                                  (range_protection & VM_PROT_WRITE) == 0;
-                if (range_read_only) {
-                    entries_status = wmpf_read_pointer_array(
-                        (const void *)first_word, candidate_entries, 8,
-                        &entries_protection);
-                    entries_read_only = entries_status == KERN_SUCCESS &&
-                                        (entries_protection & VM_PROT_WRITE) == 0;
-                }
-            }
-        }
-        printf("object_fields_probe: readable=%d pointer_range_valid=%d "
-               "range_bytes=0x%" PRIx64 " same_engine_image=%d readable_range=%d "
-               "read_only_range=%d\n",
-               object_status == KERN_SUCCESS, range_valid, range_bytes,
-               range_same_image, range_status == KERN_SUCCESS, range_read_only);
-        printf("candidate_entries_probe: bounded_8_pointer_read=%d entries_read_only=%d\n",
-               entries_status == KERN_SUCCESS, entries_read_only);
-        if (entries_status == KERN_SUCCESS && entries_read_only && range_same_image) {
-            const uintptr_t engine_base = (uintptr_t)factory_image.dli_fbase;
-            if (first_word >= engine_base) {
-                printf("candidate_range_rva=0x%" PRIxPTR "\n",
-                       first_word - engine_base);
-            } else {
-                puts("candidate_range_address_before_image_base");
-            }
-            puts("candidate_pointer_range_prefix=8 pointers; no entry invoked; no interface inferred");
-            for (size_t i = 0; i < 8; i++) {
-                Dl_info target_image;
-                vm_prot_t target_protection = 0;
-                kern_return_t target_status;
-                if (candidate_entries[i] == 0) {
-                    printf("candidate_entry_%zu=null\n", i);
-                    continue;
-                }
-                target_status = wmpf_query_readable_region(
-                    (const void *)candidate_entries[i], (mach_vm_size_t)sizeof(uint32_t),
-                    &target_protection);
-                if (target_status != KERN_SUCCESS ||
-                    (target_protection & VM_PROT_EXECUTE) == 0 ||
-                    dladdr((void *)candidate_entries[i], &target_image) == 0) {
-                    printf("candidate_entry_%zu=unresolved_or_non_executable\n", i);
-                    continue;
-                }
-                if (target_image.dli_fbase == factory_image.dli_fbase &&
-                    candidate_entries[i] >= engine_base) {
-                    printf("candidate_entry_%zu=engine_rva:0x%" PRIxPTR "\n", i,
-                           candidate_entries[i] - engine_base);
-                } else if (target_image.dli_fbase == factory_image.dli_fbase) {
-                    printf("candidate_entry_%zu=engine_address_before_image_base\n", i);
-                } else {
-                    printf("candidate_entry_%zu=executable_in_other_image\n", i);
-                }
-            }
+    uintptr_t object_fields[2] = {0, 0};
+    uintptr_t primary_methods[8] = {0};
+    uintptr_t secondary_methods[1] = {0};
+    vm_prot_t object_protection = 0;
+    vm_prot_t primary_protection = 0;
+    vm_prot_t secondary_protection = 0;
+    kern_return_t object_status = wmpf_read_pointer_array(
+        result, object_fields, 2, &object_protection);
+    kern_return_t primary_status = KERN_FAILURE;
+    kern_return_t secondary_status = KERN_FAILURE;
+    int primary_same = 0;
+    int secondary_same = 0;
+    int address_point_relation = 0;
+    if (object_status == KERN_SUCCESS) {
+        primary_status = wmpf_read_pointer_array(
+            (const void *)object_fields[0], primary_methods, 8, &primary_protection);
+        secondary_status = wmpf_read_pointer_array(
+            (const void *)object_fields[1], secondary_methods, 1, &secondary_protection);
+        address_point_relation = object_fields[0] <= UINTPTR_MAX - kAddressPointSpan &&
+                                 object_fields[1] == object_fields[0] + kAddressPointSpan;
+    }
+    Dl_info primary_image;
+    Dl_info secondary_image;
+    if (object_status == KERN_SUCCESS) {
+        primary_same = same_image((void *)object_fields[0], factory_symbol, &primary_image);
+        secondary_same = same_image((void *)object_fields[1], factory_symbol, &secondary_image);
+    }
+    int primary_rva_ok = primary_same && address_has_rva(
+        (void *)object_fields[0], &factory_image, kPrimaryAddressPointRva);
+    int secondary_rva_ok = secondary_same && address_has_rva(
+        (void *)object_fields[1], &factory_image, kSecondaryAddressPointRva);
+    printf("object_address_points_probe: readable=%d primary_rva=0x%" PRIxPTR
+           " secondary_rva=0x%" PRIxPTR " primary_same_engine=%d"
+           " secondary_same_engine=%d relation_primary_plus_0xf8=%d"
+           " primary_read_only=%d secondary_read_only=%d\n",
+           object_status == KERN_SUCCESS,
+           primary_same && object_fields[0] >= (uintptr_t)factory_image.dli_fbase
+               ? object_fields[0] - (uintptr_t)factory_image.dli_fbase : 0,
+           secondary_same && object_fields[1] >= (uintptr_t)factory_image.dli_fbase
+               ? object_fields[1] - (uintptr_t)factory_image.dli_fbase : 0,
+           primary_same, secondary_same, address_point_relation,
+           primary_status == KERN_SUCCESS && (primary_protection & VM_PROT_WRITE) == 0,
+           secondary_status == KERN_SUCCESS && (secondary_protection & VM_PROT_WRITE) == 0);
+    if (object_status != KERN_SUCCESS || !primary_rva_ok || !secondary_rva_ok ||
+        !address_point_relation || primary_status != KERN_SUCCESS ||
+        secondary_status != KERN_SUCCESS ||
+        (primary_protection & VM_PROT_WRITE) != 0 ||
+        (secondary_protection & VM_PROT_WRITE) != 0) {
+        fprintf(stderr, "contract_error=primary/secondary address point validation failed\n");
+        return 9;
+    }
+
+    int method_prefix_read_only = (primary_protection & VM_PROT_WRITE) == 0;
+    printf("primary_method_prefix_probe: bounded_8_pointer_read=%d read_only=%d\n",
+           primary_status == KERN_SUCCESS, method_prefix_read_only);
+    if (!method_prefix_read_only || !verify_primary_method_prefix(
+            primary_methods, 8, factory_symbol, &factory_image)) {
+        return 10;
+    }
+    puts("primary_method_0=engine_rva:0x974b1d0; identified=QueryInterface; no call yet");
+    for (size_t i = 0; i < 8; i++) {
+        Dl_info target_image;
+        vm_prot_t target_protection = 0;
+        if (primary_methods[i] == 0 ||
+            wmpf_query_readable_region((const void *)primary_methods[i], sizeof(uint32_t),
+                                       &target_protection) != KERN_SUCCESS ||
+            (target_protection & VM_PROT_EXECUTE) == 0 ||
+            dladdr((void *)primary_methods[i], &target_image) == 0) {
+            printf("primary_method_%zu=unresolved_or_non_executable\n", i);
+        } else if (target_image.dli_fbase == factory_image.dli_fbase &&
+                   primary_methods[i] >= (uintptr_t)factory_image.dli_fbase) {
+            printf("primary_method_%zu=engine_rva:0x%" PRIxPTR "\n", i,
+                   primary_methods[i] - (uintptr_t)factory_image.dli_fbase);
+        } else {
+            printf("primary_method_%zu=executable_in_other_image\n", i);
         }
     }
+
+    if (contract_probe) {
+        unsigned char *branch_address = (unsigned char *)factory_image.dli_fbase +
+                                        kQueryInterfaceNullOutRva;
+        if (!read_code_fingerprint(branch_address, &factory_image,
+                                   kQueryInterfaceNullOutRva,
+                                   kQueryInterfaceNullOutBytes,
+                                   sizeof(kQueryInterfaceNullOutBytes))) {
+            fprintf(stderr, "contract_error=QueryInterface null-output branch fingerprint mismatch\n");
+            return 11;
+        }
+        if (!read_code_fingerprint((void *)primary_methods[0], &factory_image,
+                                   kQueryInterfaceRva, kQueryInterfaceEntryBytes,
+                                   sizeof(kQueryInterfaceEntryBytes))) {
+            fprintf(stderr, "contract_error=QueryInterface entry fingerprint mismatch\n");
+            return 12;
+        }
+        union {
+            uintptr_t address;
+            query_interface_function_t call;
+        } query_entry = {.address = primary_methods[0]};
+        static const char known_interface_name[] = "IAppletManagerV3";
+        int32_t query_result = query_entry.call(result, known_interface_name, NULL);
+        printf("query_interface_null_out=returned; signed32=%" PRId32
+               "; unsigned32=%" PRIu32 "; x1_name=%s; x2_is_null=1\n",
+               query_result, (uint32_t)query_result, known_interface_name);
+        if (query_result != INT32_C(-1)) {
+            fprintf(stderr, "contract_error=QueryInterface null-output rejection result mismatch\n");
+            return 13;
+        }
+        puts("query_interface_null_out_contract=verified; no output memory, unknown slot, supported-name success path, initializer, or destructor invoked");
+    }
+
+    puts("factory address-point metadata verified; no unknown object method invoked");
     return 0;
 }

@@ -2,6 +2,7 @@
 #include "memory_probe.h"
 #include <dlfcn.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <mach/mach_init.h>
 #include <stddef.h>
@@ -107,6 +108,150 @@ static int validate_probe_rejections(void) {
                 readonly_destination_status, crossing_destination_status);
     }
     return valid;
+}
+
+static int validate_fixture_contract(void *handle, void *reference_symbol) {
+    void *version_symbol;
+    void *xweb_symbol;
+    void *query_symbol;
+    void *secondary_symbol;
+    void *(*get_contract_object)(void);
+    union {
+        void *symbol;
+        uint32_t (*call)(void);
+    } version_entry;
+    union {
+        void *symbol;
+        uint32_t (*call)(void);
+    } xweb_entry;
+    union {
+        uintptr_t address;
+        int32_t (*call)(void *, const char *, void *);
+    } query_entry;
+    uintptr_t address_points[2] = {0, 0};
+    uintptr_t primary_entry = 0;
+    uintptr_t secondary_entry = 0;
+    uintptr_t secondary_metadata[2] = {0, 0};
+    vm_prot_t object_protection = 0;
+    vm_prot_t primary_protection = 0;
+    vm_prot_t secondary_protection = 0;
+    vm_prot_t metadata_protection = 0;
+    kern_return_t object_status;
+    kern_return_t primary_status;
+    kern_return_t secondary_status;
+    kern_return_t metadata_status = KERN_FAILURE;
+    Dl_info reference_image;
+    Dl_info primary_image;
+    Dl_info secondary_image;
+    int primary_same_image = 0;
+    int secondary_same_image = 0;
+    uint32_t version;
+    uint32_t xweb_version;
+    int32_t query_result;
+
+    dlerror();
+    version_symbol = dlsym(handle, "wmpf_fixture_applet_version");
+    if (version_symbol == NULL || dlerror() != NULL) {
+        fprintf(stderr, "fixture contract symbol lookup failed: applet version\n");
+        return 0;
+    }
+    dlerror();
+    xweb_symbol = dlsym(handle, "wmpf_fixture_xweb_version");
+    if (xweb_symbol == NULL || dlerror() != NULL) {
+        fprintf(stderr, "fixture contract symbol lookup failed: xweb version\n");
+        return 0;
+    }
+    dlerror();
+    query_symbol = dlsym(handle, "wmpf_fixture_query_interface");
+    if (query_symbol == NULL || dlerror() != NULL) {
+        fprintf(stderr, "fixture contract symbol lookup failed: QueryInterface\n");
+        return 0;
+    }
+    dlerror();
+    secondary_symbol = dlsym(handle, "wmpf_fixture_secondary_entry");
+    if (secondary_symbol == NULL || dlerror() != NULL) {
+        fprintf(stderr, "fixture contract symbol lookup failed: secondary entry\n");
+        return 0;
+    }
+    dlerror();
+    *(void **)(&get_contract_object) = dlsym(handle, "wmpf_fixture_contract_object");
+    if (get_contract_object == NULL || dlerror() != NULL) {
+        fprintf(stderr, "fixture contract symbol lookup failed: contract object\n");
+        return 0;
+    }
+
+    version_entry.symbol = version_symbol;
+    xweb_entry.symbol = xweb_symbol;
+    version = version_entry.call();
+    xweb_version = xweb_entry.call();
+    void *contract_object = get_contract_object();
+    object_status = wmpf_read_pointer_array(contract_object, address_points, 2,
+                                             &object_protection);
+    primary_status = KERN_FAILURE;
+    secondary_status = KERN_FAILURE;
+    if (object_status == KERN_SUCCESS && address_points[0] != 0 &&
+        address_points[1] != 0) {
+        primary_status = wmpf_read_pointer_array((const void *)address_points[0],
+                                                 &primary_entry, 1,
+                                                 &primary_protection);
+        secondary_status = wmpf_read_pointer_array((const void *)address_points[1],
+                                                   &secondary_entry, 1,
+                                                   &secondary_protection);
+        if (secondary_status == KERN_SUCCESS &&
+            address_points[1] >= 2 * sizeof(uintptr_t)) {
+            metadata_status = wmpf_read_pointer_array(
+                (const void *)(address_points[1] - 2 * sizeof(uintptr_t)),
+                secondary_metadata, 2, &metadata_protection);
+        }
+    }
+    if (dladdr(reference_symbol, &reference_image) != 0 &&
+        primary_status == KERN_SUCCESS &&
+        dladdr((void *)address_points[0], &primary_image) != 0 &&
+        dladdr((void *)address_points[1], &secondary_image) != 0) {
+        primary_same_image = reference_image.dli_fbase != NULL &&
+                             reference_image.dli_fbase == primary_image.dli_fbase;
+        secondary_same_image = reference_image.dli_fbase != NULL &&
+                               reference_image.dli_fbase == secondary_image.dli_fbase;
+    }
+    const int primary_address_point = object_status == KERN_SUCCESS &&
+                                      address_points[0] != 0 && primary_same_image;
+    const int secondary_address_point = object_status == KERN_SUCCESS &&
+                                        address_points[1] != 0 && secondary_same_image;
+    const int primary_matches = primary_status == KERN_SUCCESS &&
+                                primary_entry == (uintptr_t)query_symbol;
+    const int secondary_matches = secondary_status == KERN_SUCCESS &&
+                                  secondary_entry == (uintptr_t)secondary_symbol;
+    const int secondary_metadata_matches =
+        metadata_status == KERN_SUCCESS && secondary_metadata[0] == UINTPTR_MAX - 7 &&
+        secondary_metadata[1] == 0 && address_points[1] >= address_points[0] &&
+        address_points[1] - address_points[0] == 4 * sizeof(uintptr_t);
+    printf("fixture contract: versions=%" PRIu32 "/%" PRIu32
+           " primary_address_point=%d secondary_address_point=%d"
+           " primary_entry=%d secondary_entry=%d metadata_minus8_zero=%d"
+           " primary_read_only=%d secondary_read_only=%d metadata_read_only=%d\n",
+           version, xweb_version, primary_address_point, secondary_address_point,
+           primary_matches, secondary_matches, secondary_metadata_matches,
+           primary_status == KERN_SUCCESS && (primary_protection & VM_PROT_WRITE) == 0,
+           secondary_status == KERN_SUCCESS &&
+               (secondary_protection & VM_PROT_WRITE) == 0,
+           metadata_status == KERN_SUCCESS &&
+               (metadata_protection & VM_PROT_WRITE) == 0);
+    if (version != 1667 || xweb_version != 26333 || !primary_address_point ||
+        !secondary_address_point || !primary_matches || !secondary_matches ||
+        !secondary_metadata_matches || primary_status != KERN_SUCCESS ||
+        secondary_status != KERN_SUCCESS || metadata_status != KERN_SUCCESS ||
+        (primary_protection & VM_PROT_WRITE) != 0 ||
+        (secondary_protection & VM_PROT_WRITE) != 0 ||
+        (metadata_protection & VM_PROT_WRITE) != 0) {
+        fprintf(stderr, "self-owned contract address-point validation failed\n");
+        return 0;
+    }
+    query_entry.address = primary_entry;
+    query_result = query_entry.call(contract_object, "IAppletManagerV3", NULL);
+    printf("fixture QueryInterface null output: signed32=%" PRId32
+           " unsigned32=%" PRIu32 "\n", query_result,
+           (uint32_t)query_result);
+    return query_result == INT32_C(-1);
 }
 
 int main(int argc, char **argv) {
@@ -217,12 +362,18 @@ int main(int argc, char **argv) {
         dlclose(handle);
         return 8;
     }
+    if (!validate_fixture_contract(handle, (void *)add)) {
+        fprintf(stderr, "self-owned fixture contract probe failed\n");
+        dlclose(handle);
+        return 10;
+    }
+    puts("fixture validates primary/secondary address points, version leaves, QueryInterface null-output rejection, and 32-bit return width");
     if (marker == NULL || report == NULL) {
         fprintf(stderr, "fixture isolation paths are not configured\n");
         dlclose(handle);
         return 6;
     }
-    printf("self-owned fixture loaded; known C ABI result=%d; object first-word and read-only same-image target verified; scratch marker/report created\n", result);
+    printf("self-owned fixture loaded; known C ABI result=%d; object first-word and read-only same-image target verified; contract fixture checks passed; scratch marker/report created\n", result);
     dlclose(handle);
     return 0;
 }

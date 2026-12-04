@@ -1,0 +1,7 @@
+(version 1)
+(deny default)
+(allow process-exec (literal "@HOST@") (literal "@ENGINE_HOST@"))
+(allow file-read* (subpath "/"))
+(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/folders") (subpath "/private/tmp"))
+(allow file-write* (subpath "@SCRATCH@"))
+(deny network*)

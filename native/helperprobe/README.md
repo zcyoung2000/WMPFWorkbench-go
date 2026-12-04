@@ -1,0 +1,29 @@
+# 自有隔离 helper 实验
+
+此实验只构建并运行仓库自己的 C dylib 与 helper。可选的 engine 阶段会在独立、自限时的子进程里加载**本机已经安装的公开 WeChat.app bundle 文件**；factory 模式只调用一次经过 arm64 反汇编核对的 `GetBrowsingService` 无参入口，不调用其返回对象的 C++ 方法/虚表或小程序。不会复制其闭源二进制，不附加或注入正在运行的微信进程。
+
+## 可复现实验
+
+```bash
+bash native/helperprobe/run-macos-fixture.sh
+bash native/helperprobe/run-macos-fixture.sh --engine-dlopen-symbol-probe
+bash native/helperprobe/run-macos-fixture.sh --engine-factory-probe
+```
+
+后两条都先做自建 fixture，再核对本机 app 与引擎身份：WeChat 4.2.1、AppEx `CFBundleShortVersionString=2.5.9.26333`、`CFBundleVersion=9.26333`、资源映像 SHA-256 `c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736`，并要求 Apple `codesign --verify --strict` 通过、签名 identifier `com.tencent.flue.framework` 与 Team ID `5A4RE8SF68` 匹配。身份不符时拒绝加载。目标来自公开 Resources 路径，而不是 Frameworks 下的同名小壳。`--engine-dlopen-symbol-probe` 只检查加载和导出；`--engine-factory-probe` 另多调用一次 `GetBrowsingService`。
+
+## 沙箱边界
+
+`worker.sb.template` 是版本控制内可审查的 Seatbelt 策略；每次运行将仅本轮自建的两个 helper 路径与随机 scratch 路径代入实际 profile。策略 `deny default`，只许可执行这两个 helper；允许读取系统/公开应用文件，但显式拒绝读取 `/Users`、`/Volumes`、`/private/var/folders`、`/private/tmp`；只许可写入 0700 随机 worker 目录；拒绝网络。HOME 环境变量不变，fixture 验证读取 HOME、写 worker 外文件和创建 loopback 网络 socket 均被拒绝。Mach 服务访问、fork 与其他未列明能力在默认拒绝之下。
+
+探针最多等待 fixture 15 秒、引擎加载/工厂 60 秒；trap 清理自己的 watchdog/helper 并删除整个临时目录。`WMPF_PROBE_DEBUG=1` 会打印渲染后的实际 profile，但正常结果不保留临时日志或 profile。实验结果应记在受信任的开发记录中，不把私有环境绝对路径、微信用户数据或引擎副本输出到仓库。
+
+## 已观察结果和边界
+
+- 自建 dylib 的构造器在 worker 内成功写入标记；明确定义的 C ABI `int(int,int)` 调用返回 42。
+- 同一构造器尝试在 worker 外创建文件、读取 `$HOME` 和创建 loopback UDP socket，均收到拒绝；fixture 进程退出后标记、报告、二进制、profile、父目录与子进程一并清理。
+- 版本匹配的公开 AppEx Resources 映像在同一 profile 中 `dlopen(RTLD_LAZY|RTLD_LOCAL)` 成功，`GetBrowsingService` / `FlueMain` 两个导出通过 `dlsym` 确认为存在，helper 正常退出。
+- arm64 静态反汇编显示 `GetBrowsingService` 不读取调用方参数；若内部单例为空，它为一个 `0x1f0` 字节对象分配空间并调用内部初始化，再将全局指针经 `x0` 返回。按这一最小 C ABI 观测，在同一限制 profile 内调用一次后，helper 报告 `factory_call=returned; result=non_null` 并在 60 秒内退出。没有解引用/销毁指针，也没有触碰任何 C++ 方法或虚表。
+- **`dlopen` 和工厂调用都是动态执行行为**：会运行 dyld / 映像初始化及工厂初始化代码；受限加载不是纯静态分析，也不证明这些代码的全部副作用都已穷尽。只观察到进程返回、工厂非空与自有 fixture 的 OS 拒绝行为；没有观察登录、IPC、目标页面或生命周期。非空不透明指针不等于宿主可用。
+
+静态分析的初始化计数另由 REA Evidence 记录为 185 个 arm64 `__TEXT,__init_offsets` 项加 1 个 `__DATA_CONST,__mod_term_func` 项，完整分页覆盖；数量本身不是停工依据，也不替代动态副作用/ABI 证据。Windows `hostcpp/main.cpp` 的 typedef `void* (*)()` 只描述 Windows host 对其引擎版本的假设，**不能证明 macOS 同名符号的 ABI**。这次调用由该 Mac 二进制自己的 arm64 函数体与本地 ABI 约定支持，不从 Windows 声明推断。未确认返回对象的接口、生命周期与初始化副作用之前，不解引用/销毁对象，不调任何虚表或其他未知接口。

@@ -53,4 +53,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 /usr/bin/plutil -lint "$APP/Contents/Info.plist" >/dev/null
-printf 'Built %s (%s)\n' "$APP" "$ARCH"
+# Seal the final app bundle for local macOS validation. Ad-hoc signing is not
+# Developer ID signing and does not provide notarization or distributability.
+/usr/bin/codesign --force --deep --sign - "$APP"
+/usr/bin/codesign --verify --deep --strict "$APP"
+printf 'Built %s (%s, ad-hoc signed for local use)\n' "$APP" "$ARCH"

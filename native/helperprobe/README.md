@@ -1,6 +1,6 @@
 # 自有隔离 helper 实验
 
-此实验只构建并运行仓库自己的 C dylib 与 helper。可选的 engine 阶段会在独立、自限时的子进程里加载**本机已经安装的公开 WeChat.app bundle 文件**；factory 模式只调用一次经过 arm64 反汇编核对的 `GetBrowsingService` 无参入口，不调用其返回对象的 C++ 方法/虚表或小程序。不会复制其闭源二进制，不附加或注入正在运行的微信进程。
+此实验只构建并运行仓库自己的 C dylib 与 helper。可选的 engine 阶段会在独立、自限时的子进程里加载**本机已经安装的公开 WeChat.app bundle 文件**；factory 模式只调用一次经过 arm64 反汇编核对的 `GetBrowsingService` 无参入口。对返回值只做有界、只读的映射/权限/image 检查及最多 8 个指针项读取；不调用其 C++ 方法或任何表项、不析构对象，也不启动小程序。不会复制其闭源二进制，不附加或注入正在运行的微信进程。
 
 ## 可复现实验
 
@@ -22,8 +22,9 @@ bash native/helperprobe/run-macos-fixture.sh --engine-factory-probe
 
 - 自建 dylib 的构造器在 worker 内成功写入标记；明确定义的 C ABI `int(int,int)` 调用返回 42。
 - 同一构造器尝试在 worker 外创建文件、读取 `$HOME` 和创建 loopback UDP socket，均收到拒绝；fixture 进程退出后标记、报告、二进制、profile、父目录与子进程一并清理。
+- 自建 fixture 还验证探针拒绝空/零长度输入、地址溢出、源/目标未对齐、超出 16 项上限的读取、`PROT_NONE` 源区域、只读输出缓冲区，以及源或目标跨度跨 Mach VM region；只有源和目标跨度都各自完全处于单个适当权限的区域内才会使用 `mach_vm_read_overwrite`。
 - 版本匹配的公开 AppEx Resources 映像在同一 profile 中 `dlopen(RTLD_LAZY|RTLD_LOCAL)` 成功，`GetBrowsingService` / `FlueMain` 两个导出通过 `dlsym` 确认为存在，helper 正常退出。
-- arm64 静态反汇编显示 `GetBrowsingService` 不读取调用方参数；若内部单例为空，它为一个 `0x1f0` 字节对象分配空间并调用内部初始化，再将全局指针经 `x0` 返回。按这一最小 C ABI 观测，在同一限制 profile 内调用一次后，helper 报告 `factory_call=returned; result=non_null` 并在 60 秒内退出。没有解引用/销毁指针，也没有触碰任何 C++ 方法或虚表。
+- arm64 静态反汇编显示 `GetBrowsingService` 不读取调用方参数；若内部单例为空，它为一个 `0x1f0` 字节对象分配空间并调用内部初始化，再将全局指针经 `x0` 返回。按这一最小 C ABI 观测，在同一限制 profile 内调用一次后，helper 报告 `factory_call=returned; result=non_null` 并在 60 秒内退出。helper 随后只读取对象首个指针字，并在确认整个候选表区域可读、只读且由 `dladdr` 归属到同一引擎映像后读取最多 8 个指针项；仅对映射为可执行、同映像的项记录 image-relative RVA。该结果与候选表/vptr 一致，但不能确认为接口类型、完整表布局或方法契约；没有调用这些项，也没有析构对象。
 - **`dlopen` 和工厂调用都是动态执行行为**：会运行 dyld / 映像初始化及工厂初始化代码；受限加载不是纯静态分析，也不证明这些代码的全部副作用都已穷尽。只观察到进程返回、工厂非空与自有 fixture 的 OS 拒绝行为；没有观察登录、IPC、目标页面或生命周期。非空不透明指针不等于宿主可用。
 
-静态分析的初始化计数另由 REA Evidence 记录为 185 个 arm64 `__TEXT,__init_offsets` 项加 1 个 `__DATA_CONST,__mod_term_func` 项，完整分页覆盖；数量本身不是停工依据，也不替代动态副作用/ABI 证据。Windows `hostcpp/main.cpp` 的 typedef `void* (*)()` 只描述 Windows host 对其引擎版本的假设，**不能证明 macOS 同名符号的 ABI**。这次调用由该 Mac 二进制自己的 arm64 函数体与本地 ABI 约定支持，不从 Windows 声明推断。未确认返回对象的接口、生命周期与初始化副作用之前，不解引用/销毁对象，不调任何虚表或其他未知接口。
+静态分析的初始化计数另由 REA Evidence 记录为 185 个 arm64 `__TEXT,__init_offsets` 项加 1 个 `__DATA_CONST,__mod_term_func` 项，完整分页覆盖；数量本身不是停工依据，也不替代动态副作用/ABI 证据。Windows `hostcpp/main.cpp` 的 typedef `void* (*)()` 只描述 Windows host 对其引擎版本的假设，**不能证明 macOS 同名符号的 ABI**。这次调用由该 Mac 二进制自己的 arm64 函数体与本地 ABI 约定支持，不从 Windows 声明推断。未确认返回对象的接口、生命周期与初始化副作用之前，只读取上述经范围/权限/image 验证的少量元数据，不访问其他对象字段、不调用任何方法或析构对象，也不调其他未知接口。

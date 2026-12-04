@@ -62,15 +62,15 @@ if [[ "${WMPF_PROBE_DEBUG:-}" == "1" ]]; then cat "$PROFILE"; fi
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -dynamiclib -I "$ROOT" \
   -o "$LIB" "$ROOT/fixture.c"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" \
-  -o "$HOST" "$ROOT/host.c" -ldl
+  -o "$HOST" "$ROOT/host.c" "$ROOT/memory_probe.c" -ldl
 chmod 700 "$HOST"
-/usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$ENGINE_HOST" "$ROOT/engine_host.c" -ldl
+/usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$ENGINE_HOST" "$ROOT/engine_host.c" "$ROOT/memory_probe.c" -ldl
 chmod 700 "$ENGINE_HOST"
 
 if [[ -e "$FORBIDDEN" ]]; then echo "unexpected pre-existing outside marker" >&2; exit 1; fi
 set +e
 WMPF_PROBE_MARKER="$MARKER" WMPF_PROBE_REPORT="$REPORT" WMPF_PROBE_FORBIDDEN="$FORBIDDEN" \
-  /usr/bin/sandbox-exec -f "$PROFILE" "$HOST" &
+  /usr/bin/sandbox-exec -f "$PROFILE" "$HOST" >"$SCRATCH/fixture-probe.log" &
 RUNNER=$!
 (/usr/bin/perl -e 'sleep $ARGV[0]; kill "TERM", $ARGV[1]' 15 "$RUNNER") &
 WATCHDOG=$!
@@ -84,11 +84,15 @@ if [[ "$STATUS" -ne 0 ]]; then echo "sandbox fixture exited with status $STATUS"
 [[ -f "$MARKER" ]] || { echo "fixture constructor did not write its permitted scratch marker" >&2; exit 1; }
 [[ ! -e "$FORBIDDEN" ]] || { echo "sandbox failed: fixture wrote outside its private worker directory" >&2; exit 1; }
 [[ -f "$REPORT" ]] || { echo "fixture did not report attempted side effects" >&2; exit 1; }
+/usr/bin/grep -Fq 'fixture rejection checks: invalid/overflow/alignment/permissions and source/destination region checks passed' "$SCRATCH/fixture-probe.log" || { echo "fixture rejection checks did not pass" >&2; exit 1; }
+/usr/bin/grep -Fq 'fixture memory probe: object_readable=1 first_word_readable=1 target_read_only=1 target_same_image=1 table_slot_readable=1 table_slot_same_image=1 table_slot_read_only=1' "$SCRATCH/fixture-probe.log" || { echo "fixture pointer-region probe did not validate the read-only same-image target" >&2; exit 1; }
 /usr/bin/grep -Eq '^outside_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox failed to deny writes outside worker" >&2; exit 1; }
 /usr/bin/grep -Eq '^network_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox failed to deny loopback network socket activity" >&2; exit 1; }
 /usr/bin/grep -Eq '^home_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox failed to deny access to the current user's HOME" >&2; exit 1; }
 echo "PASS: self-owned fixture constructor ran only in disposable sandbox"
 echo "PASS: known self-owned C ABI call returned 42"
+echo "PASS: fixture validates argument errors, overflow, alignment, region bounds, and read/write permissions"
+echo "PASS: fixture object first word and table entry are read-only data in the same image"
 echo "PASS: write outside private worker was denied"
 echo "PASS: loopback network socket was denied"
 echo "PASS: HOME read access was denied without changing HOME"
@@ -124,7 +128,7 @@ if [[ "$ENGINE_PROBE" -eq 1 ]]; then
     "$ACTUAL_WECHAT_VERSION" "$ACTUAL_APPEX_VERSION" "$ACTUAL_APPEX_BUILD" "$ACTUAL_SHA256" "5A4RE8SF68"
   echo "Running a 60-second-bounded sandboxed dlopen; Mach-O initialization code will execute."
   if [[ "$FACTORY_PROBE" -eq 1 ]]; then
-    echo "Running GetBrowsingService once, with no arguments, in the disposable sandbox. No C++ vtable is used."
+    echo "Running GetBrowsingService once, with no arguments, in the disposable sandbox. No vtable slot is invoked."
   else
     echo "The helper only performs dlsym presence checks; no factory/C++ interface or applet is called."
   fi

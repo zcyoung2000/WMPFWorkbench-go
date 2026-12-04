@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 int wmpf_probe_add(int a, int b);
+void *wmpf_fixture_object(void);
 
 #ifdef __cplusplus
 }

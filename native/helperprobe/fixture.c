@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -69,3 +70,13 @@ __attribute__((constructor)) static void probe_constructor(void) {
 }
 
 int wmpf_probe_add(int a, int b) { return a + b; }
+
+static const char fixture_vtable_anchor[] = "self-owned read-only table anchor";
+static const void *const fixture_vtable[] = {fixture_vtable_anchor};
+typedef struct {
+    const void *const *vptr;
+    uint64_t marker;
+} FixtureObject;
+static const FixtureObject fixture_object = {fixture_vtable, UINT64_C(0x574d5046)};
+
+void *wmpf_fixture_object(void) { return (void *)&fixture_object; }

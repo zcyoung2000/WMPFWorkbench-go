@@ -129,7 +129,7 @@ if [[ "$ENGINE_PROBE" -eq 1 ]]; then
     "$ACTUAL_WECHAT_VERSION" "$ACTUAL_APPEX_VERSION" "$ACTUAL_APPEX_BUILD" "$ACTUAL_SHA256" "5A4RE8SF68"
   echo "Running a 60-second-bounded sandboxed dlopen; Mach-O initialization code will execute."
   if [[ "$FACTORY_PROBE" -eq 1 ]]; then
-    echo "Running GetBrowsingService once, with no arguments, in the disposable sandbox. No vtable slot is invoked."
+    echo "Running GetBrowsingService once, with no arguments, in the disposable sandbox. No candidate code pointer is invoked."
   else
     echo "The helper only performs dlsym presence checks; no factory/C++ interface or applet is called."
   fi
@@ -155,11 +155,12 @@ if [[ "$ENGINE_PROBE" -eq 1 ]]; then
   /bin/cat "$ENGINE_REPORT"
   if [[ "$FACTORY_PROBE" -eq 1 ]]; then
     /usr/bin/grep -Fq 'factory_call=returned; result=non_null' "$ENGINE_REPORT" || { echo "factory did not return a non-null object" >&2; exit 1; }
-    /usr/bin/grep -Fq 'first_word_probe: object_readable=1 target_same_engine_image=1 bounded_8_pointer_read=1 target_read_only=1' "$ENGINE_REPORT" || { echo "factory object/table region checks failed" >&2; exit 1; }
-    /usr/bin/grep -Eq '^candidate_table_rva=0x[0-9a-f]+$' "$ENGINE_REPORT" || { echo "candidate table RVA was not reported" >&2; exit 1; }
-    for slot in {0..7}; do
-      /usr/bin/grep -Eq "^candidate_slot_${slot}=engine_rva:0x[0-9a-f]+$" "$ENGINE_REPORT" || { echo "candidate slot $slot did not resolve to the engine image" >&2; exit 1; }
+    /usr/bin/grep -Fq 'object_fields_probe: readable=1 pointer_range_valid=1 range_bytes=0xf8 same_engine_image=1 readable_range=1 read_only_range=1' "$ENGINE_REPORT" || { echo "factory object pointer-range checks failed" >&2; exit 1; }
+    /usr/bin/grep -Fq 'candidate_entries_probe: bounded_8_pointer_read=1 entries_read_only=1' "$ENGINE_REPORT" || { echo "candidate pointer entries were not safely read" >&2; exit 1; }
+    /usr/bin/grep -Eq '^candidate_range_rva=0x[0-9a-f]+$' "$ENGINE_REPORT" || { echo "candidate pointer range RVA was not reported" >&2; exit 1; }
+    for entry in {0..7}; do
+      /usr/bin/grep -Eq "^candidate_entry_${entry}=engine_rva:0x[0-9a-f]+$" "$ENGINE_REPORT" || { echo "candidate entry $entry did not resolve to the engine image" >&2; exit 1; }
     done
-    echo "PASS: version-pinned factory and eight same-image candidate slots verified without invocation"
+    echo "PASS: version-pinned factory and pointer-range metadata verified; eight code pointers resolved without invocation"
   fi
 fi

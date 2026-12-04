@@ -99,7 +99,7 @@ func (r *Runtime) Capabilities() []Capability {
 		{ID: "open_wechat", Status: "available", Detail: "由用户点击后调用 macOS open 激活正常微信客户端"},
 		{ID: "cdp_attach", Status: "conditional", Detail: "仅支持用户显式提供的本机 loopback DevTools / LanDebug 端点；功能取决于目标授权与实际协议"},
 		{ID: "launch_published", Status: "conditional", Detail: "可配置获权网站应用 HTTPS origin、同源 ticket 路由、网站 AppID、目标原始 ID 与启动页；真实 SDK 调用仍须网站端集成、账号授权和客户端权限"},
-		{ID: "independent_host", Status: "probe_only", Detail: "隔离 helper 对经版本与签名核验的公开 Resources 载荷完成 dlopen，静态核实后仅调用一次 GetBrowsingService 无参入口并取得非空不透明指针；未解引用/析构对象或调用未知 C++ 方法，登录、授权、IPC 与目标首屏仍未验证"},
+		{ID: "independent_host", Status: "probe_only", Detail: "隔离 helper 对经版本与签名核验的公开 Resources 载荷完成 dlopen，静态核实后仅调用一次 GetBrowsingService 无参入口并取得非空对象；只读核对对象前两个指针字段描述的只读 image 范围，并读取前 8 个候选代码地址，不调用或析构对象。其字段/候选地址用途与 ABI 未确认；登录、授权、IPC 与目标首屏仍未验证"},
 		{ID: "offline_package", Status: "available_with_limits", Detail: "仅处理用户显式选择的 wxapkg 文件或目录；V1MMWX 可用用户提供的 AppID 解密，明文包可直接解包。源码反编译/工程结构恢复不在此能力内"},
 	}
 }

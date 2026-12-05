@@ -39,7 +39,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
 | 能力 | 状态 | 说明 |
 |---|---|---|
 | 原生窗口 | 可用 | Wails v2 / Cocoa / WebKit，不依赖 Windows runtime、PE `.syso` 或 `.exe` bundle |
-| 本机环境发现 | 可用 | 只读已知 WeChat.app 路径和公开 Info.plist；显示 WeChat / AppEx 版本、架构与 Framework 文件候选。不会扫描聊天、登录数据库、缓存或运行进程 |
+| 本机环境发现 | 可用 | 只读已知 WeChat.app 路径和公开 Info.plist；显示 WeChat / AppEx 版本、AppEx bundle ID / 可执行文件名、架构与各 Framework 候选自身的公开 bundle 身份。缺失值保持未知；这些标识不代表运行时 bootstrap 服务名。不会扫描聊天、登录数据库、缓存或运行进程 |
 | 打开正常微信 | 可用 | 用户点击后由 `/usr/bin/open -a` 激活已发现的 WeChat.app；工作台不退出微信、不注入、不改签 |
 | 手动小程序启动 | 外部操作 | 在微信里由用户自己打开有权测试的目标；工作台不把“请求打开”冒充“窗口/首屏 ready” |
 | DevTools/LanDebug 连接 | 有条件 | 连接用户显式输入的 `127.0.0.1` / `[::1]` HTTP(S) 或 WebSocket endpoint；不扫描端口，只管理工作台建立的 CDP socket。真实 Mac 微信调试端点未验收 |
@@ -52,6 +52,8 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
 ### PC OpenSDK 网页交接
 
 PC OpenSDK 配置是客户端到用户自有网站的交接适配器，不是客户端内置网页服务，也不会自动部署 helper。先按 [`native/internal/opensdk/README.md`](../native/internal/opensdk/README.md) 将仓库的 `launch.js` 集成到已获权的 HTTPS 页面，并配置官方 SDK readiness、CSP、后端认证/CSRF 与一次性 ticket 路由。服务端须按官方协议使用 `ticket_type=pcopensdk` 获取 5 分钟、一次性票据；服务端 `access_token` 只留在后端并脱敏日志。Mac 应用的「启动」按钮和本机 loopback MCP 的 `launch_published_mac` 使用同一份本地配置并请求 `/usr/bin/open` 交接；成功返回 `browser_open_requested` 也不代表页面已加载、SDK 已调用或目标已呈现。
+
+HTTPS helper 可保留官方文档中的 `actionId` 为可选 `sdk_action_id`，并仅保留安全整数错误码；Promise 拒绝对象也可提供这两个有界字段。票据、CSRF 值、原始错误消息及嵌套响应不输出；SDK 关联 ID 不能解释独立引擎的内部 Mach 返回码。该改动仅用本地 stub 验证，未新增真实 SDK 或网站验收。
 
 ### 显式调试连接
 
@@ -88,6 +90,8 @@ REA 原有两页 Evidence（`ev_9c73ea81d2e1275b3711bc9bbfc5f7239b0a7e85f00d4bc5
 `_FlueMain` 的起始指令消费 `x0` / `x1` 并进入内部初始化，但其外部参数、回调、资源所有权与生命周期契约尚未核实，因此不猜签名、不调用。仓库的 `hostcpp/main.cpp` 依赖 Windows host DLL、Windows TLS 和子进程环境；不能把这些平台特定前置条件直接当作 Darwin ABI。
 
 动态探针现采用窄内容读取 allowlist，而非全盘可读规则：仅自有 worker、指定公开引擎/依赖目录、枚举的系统 framework/dylib 和 dyld cache 分片；根目录仅 literal 目录读取，只有自有 worker 可写。同一实际 profile 的自建构造器验证外读 canary、HOME、外写、网络、未知 exec 和 fork 均拒绝，HOME 环境不变。自有 arm64 六槽 observer 采用预分配有界记录、精确返回位宽并总是拒绝业务事件；exact Core 父进程及实际外层启动分支以 returned/blocked/fault/early-exit/中断/cleanup 夹具验证绝对五秒窗口、固定 500 ms grace 后 KILL 和 wait/reap，监督者位于不同进程组。相同自有 sibling canary 在旧根读取 profile 下可读，新 allowlist 拒绝。首次真实 Core 在主线程 MapFileRegionToMemory 页大小检查附近 `brk 0`；因果夹具进一步证明 `sysconf(29)` / `{6,7}` 对应公开只读 `hw.pagesize_compat`，仅放行它后恢复 16384，`hw.ncpu` 和现代 `hw.pagesize` 仍被拒。第二次在相同约束下新建 helper，包装器返回 0 后 task_thread 在不同 RVA `0x6433c28` SIGTRAP，父进程已回收。后续离线追踪将原始失败定位为 `bootstrap_check_in` 非零返回，目标 kr 仍未知；同策略自有命名 fixture 返回 1100，未新增 Mach 权限。新共享映射遥测仅经自有 trap/kill/并发/损坏记录夹具验证，尚未第三次运行真实引擎，不能补回第二次历史回调。完整方法见 [helper 文档](../native/helperprobe/README.md)、[观测记录](../native/helperprobe/core-observation.md) 和 [Mach bootstrap 定位](../native/helperprobe/async-bootstrap-failure.md)。不调用成功 QI、FlueMain、结果回复、在线析构或 dlclose；不因第二次故障继续增加权限或重试。
+
+后续仅静态检查公开 bundle 身份、服务名获取器及覆盖引用，尚未恢复非空覆盖值的设置路径，不能确认 helper process identity 是失败原因；没有修改身份或尝试候选 IPC。已有公开 SDK 的诊断字段和下一次观测所缺的唯一内部标量，见 [身份与诊断边界](../native/helperprobe/bootstrap-identity-diagnostics.md)。
 
 CLI/MCP 的 `cdp_connect` 接受同样的 loopback 限制。Mac 上不提供 launch、登录服务、下载、账号操作、`taskkill` 或 Windows 进程树管理。
 

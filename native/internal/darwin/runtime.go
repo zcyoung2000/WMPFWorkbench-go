@@ -99,7 +99,7 @@ func (r *Runtime) Capabilities() []Capability {
 		{ID: "open_wechat", Status: "available", Detail: "由用户点击后调用 macOS open 激活正常微信客户端"},
 		{ID: "cdp_attach", Status: "conditional", Detail: "仅支持用户显式提供的本机 loopback DevTools / LanDebug 端点；功能取决于目标授权与实际协议"},
 		{ID: "launch_published", Status: "conditional", Detail: "可配置获权网站应用 HTTPS origin、同源 ticket 路由、网站 AppID、目标原始 ID 与启动页；真实 SDK 调用仍须网站端集成、账号授权和客户端权限"},
-		{ID: "independent_host", Status: "probe_only", Detail: "隔离 helper 对经版本与签名核验的公开 Resources 载荷完成 dlopen，静态核实后仅调用一次 GetBrowsingService 无参入口并取得非空对象；只读核对对象前两个指针字段描述的只读 image 范围，并读取前 8 个候选代码地址，不调用或析构对象。其字段/候选地址用途与 ABI 未确认；登录、授权、IPC 与目标首屏仍未验证"},
+		{ID: "independent_host", Status: "probe_only", Detail: "固定版本载荷的隔离探针已验证版本、QI 拒绝分支与线程活性；第二次受限 Core 观测在公开包装器返回 0 后触发 bootstrap_check_in 非零返回 fatal，实际错误码仍未知。环境发现仅读公开元数据，不执行引擎；宿主 ready、登录、授权与目标首屏未验收"},
 		{ID: "offline_package", Status: "available_with_limits", Detail: "仅处理用户显式选择的 wxapkg 文件或目录；V1MMWX 可用用户提供的 AppID 解密，明文包可直接解包。源码反编译/工程结构恢复不在此能力内"},
 	}
 }
@@ -113,6 +113,8 @@ type Capability struct {
 type EngineFile struct {
 	Role       string   `json:"role"`
 	Path       string   `json:"path,omitempty"`
+	BundleID   string   `json:"bundle_id,omitempty"`
+	Executable string   `json:"executable,omitempty"`
 	Exists     bool     `json:"exists"`
 	Bytes      int64    `json:"bytes,omitempty"`
 	Archs      []string `json:"architectures,omitempty"`
@@ -126,6 +128,8 @@ type WeChatBundle struct {
 	Version          string       `json:"version,omitempty"`
 	Build            string       `json:"build,omitempty"`
 	AppExPath        string       `json:"appex_path,omitempty"`
+	AppExBundleID    string       `json:"appex_bundle_id,omitempty"`
+	AppExExecutable  string       `json:"appex_executable,omitempty"`
 	AppExVersion     string       `json:"appex_version,omitempty"`
 	AppExBuild       string       `json:"appex_build,omitempty"`
 	EngineCandidates []EngineFile `json:"engine_candidates"`
@@ -184,6 +188,8 @@ func inspectWeChatBundle(path string) WeChatBundle {
 	appexInfo := filepath.Join(appex, "Contents", "Info.plist")
 	if st, err := os.Stat(appexInfo); err == nil && st.Mode().IsRegular() {
 		bundle.AppExPath = appex
+		bundle.AppExBundleID = plistString(appexInfo, "CFBundleIdentifier")
+		bundle.AppExExecutable = plistString(appexInfo, "CFBundleExecutable")
 		bundle.AppExVersion = plistString(appexInfo, "CFBundleShortVersionString")
 		bundle.AppExBuild = plistString(appexInfo, "CFBundleVersion")
 		contents := filepath.Join(appex, "Contents")
@@ -193,6 +199,11 @@ func inspectWeChatBundle(path string) WeChatBundle {
 		}
 		for _, candidate := range candidates {
 			engine := EngineFile{Role: candidate.role, Path: candidate.path, LoadStatus: "not observed; static bundle inventory only", Archs: []string{}}
+			// Only the adjacent public versioned framework plist. These values
+			// identify a bundle; they do not establish a runtime service name.
+			frameworkInfo := filepath.Join(filepath.Dir(candidate.path), "Resources", "Info.plist")
+			engine.BundleID = plistString(frameworkInfo, "CFBundleIdentifier")
+			engine.Executable = plistString(frameworkInfo, "CFBundleExecutable")
 			if st, err := os.Stat(candidate.path); err == nil && st.Mode().IsRegular() {
 				engine.Exists = true
 				engine.Bytes = st.Size()

@@ -42,4 +42,4 @@ observer 使用六个自有 arm64 trampoline，保留帧/链接寄存器和 16 �
 
 ## 真实结果
 
-已完成两次受限 Core 观测，尚无可用独立宿主。首轮在主线程页大小检查触发 SIGTRAP；自有因果夹具确认唯一 `hw.pagesize_compat` 只读例外后，第二轮公开包装器返回 0，随后 task_thread 在另一 RVA `0x6433c28` 触发 SIGTRAP，父进程已回收。第二轮未导出提前故障前的 callback 快照，不能断言回调未发生。后续离线追踪确定是 Mach rendezvous 的 `bootstrap_check_in` 非零返回进入 fatal；同策略自有 fixture 返回 1100，目标历史返回码仍未知。新父进程映射可恢复已发布回调，只经自有 fixture 验证，未第三次运行引擎。阶段、精确地址、崩溃摘要和限制见 [Core 观测记录](core-observation.md) 与 [bootstrap 失败定位](async-bootstrap-failure.md)。loader、非空 factory、版本数值、活性、Core 提交返回或连接通知均不等于登录、业务 ready、小程序运行或首屏。
+已完成两次受限 Core 观测，尚无可用独立宿主。首轮在主线程页大小检查触发 SIGTRAP；自有因果夹具确认唯一 `hw.pagesize_compat` 只读例外后，第二轮公开包装器返回 0，随后 task_thread 在另一 RVA `0x6433c28` 触发 SIGTRAP，父进程已回收。第二轮未导出提前故障前的 callback 快照，不能断言回调未发生。后续离线追踪确定是 Mach rendezvous 的 `bootstrap_check_in` 非零返回进入 fatal；同策略自有 fixture 返回 1100，目标历史返回码仍未知。新父进程映射可恢复已发布回调，只经自有 fixture 验证，未第三次运行引擎。阶段、精确地址、崩溃摘要和限制见 [Core 观测记录](core-observation.md)、[bootstrap 失败定位](async-bootstrap-failure.md) 与 [身份及公开诊断边界](bootstrap-identity-diagnostics.md)。loader、非空 factory、版本数值、活性、Core 提交返回或连接通知均不等于登录、业务 ready、小程序运行或首屏。

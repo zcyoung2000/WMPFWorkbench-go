@@ -949,12 +949,12 @@ async function bootstrapMac() {
     const env = await api.MacEnvironment();
     const w = env.wechat || {};
     render($('macEnvSummary'), w.installed
-      ? `微信 ${w.version || '版本未知'} (${w.build || 'build 未知'}) · ${w.bundle_id || 'Bundle ID 未知'}\n${w.path}\nAppEx ${w.appex_version || '版本未知'} / ${w.appex_build || 'build 未知'} · 本机进程架构 ${env.architecture}`
+      ? `微信 ${w.version || '版本未知'} (${w.build || 'build 未知'}) · ${w.bundle_id || 'Bundle ID 未知'}\n${w.path}\nAppEx ${w.appex_version || '版本未知'} / ${w.appex_build || 'build 未知'} · ${w.appex_bundle_id || 'Bundle ID 未知'} · 本机进程架构 ${env.architecture}`
       : `未找到 WeChat.app · 本机架构 ${env.architecture}\n可设置 WMPF_WECHAT_APP 指向公开 .app bundle 后重启。`);
     const engines = (w.engine_candidates || []).map(item => {
       const size = item.bytes ? `${(item.bytes / 1048576).toFixed(1)} MiB` : '未发现';
       const arch = (item.architectures || []).join(', ') || '未读取到架构';
-      return `<div class="mac-capability"><strong>${esc(item.role || '引擎候选')}</strong><div class="muted small">${esc(size)} · ${esc(arch)}<br>${esc(item.load_status || '')}</div></div>`;
+      return `<div class="mac-capability"><strong>${esc(item.role || '引擎候选')}</strong><div class="muted small">${esc(size)} · ${esc(arch)}<br>${esc(item.bundle_id || 'Bundle ID 未知')} · ${esc(item.executable || '可执行文件名未知')}<br>${esc(item.load_status || '')}</div></div>`;
     }).join('');
     $('macEngineCandidates').innerHTML = engines || '<div class="muted small">没有检测到 AppEx Framework 候选。</div>';
     const caps = await api.MacCapabilities();

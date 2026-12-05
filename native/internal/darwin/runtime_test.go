@@ -57,8 +57,12 @@ func TestDiscoverAtReadsOnlyBundleMetadataAndEngineCandidates(t *testing.T) {
 	})
 	writeInfo(filepath.Join(appex, "Contents", "Info.plist"), map[string]string{
 		"CFBundleShortVersionString": "2.5.9.26333", "CFBundleVersion": "9.26333",
+		"CFBundleIdentifier": "org.example.owned-appex", "CFBundleExecutable": "OwnedAppEx",
 	})
 	payload := filepath.Join(appex, "Contents", "Resources", "WeChatAppEx Framework.framework", "Versions", "C", "WeChatAppEx Framework")
+	writeInfo(filepath.Join(filepath.Dir(payload), "Resources", "Info.plist"), map[string]string{
+		"CFBundleIdentifier": "org.example.owned-engine", "CFBundleExecutable": "OwnedEngine",
+	})
 	if err := os.MkdirAll(filepath.Dir(payload), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -70,11 +74,19 @@ func TestDiscoverAtReadsOnlyBundleMetadataAndEngineCandidates(t *testing.T) {
 	if !env.WeChat.Installed || env.WeChat.BundleID != "com.tencent.xinWeChat" || env.WeChat.Version != "4.2.1" || env.WeChat.Build != "270604" {
 		t.Fatalf("unexpected WeChat metadata: %+v", env.WeChat)
 	}
-	if env.WeChat.AppExVersion != "2.5.9.26333" || env.WeChat.AppExBuild != "9.26333" {
+	if env.WeChat.AppExVersion != "2.5.9.26333" || env.WeChat.AppExBuild != "9.26333" ||
+		env.WeChat.AppExBundleID != "org.example.owned-appex" || env.WeChat.AppExExecutable != "OwnedAppEx" {
 		t.Fatalf("unexpected AppEx metadata: %+v", env.WeChat)
 	}
 	if len(env.WeChat.EngineCandidates) != 2 || !env.WeChat.EngineCandidates[0].Exists || env.WeChat.EngineCandidates[0].Bytes != int64(len("fixture-engine-image")) {
 		t.Fatalf("engine candidates: %+v", env.WeChat.EngineCandidates)
+	}
+	if env.WeChat.EngineCandidates[0].BundleID != "org.example.owned-engine" ||
+		env.WeChat.EngineCandidates[0].Executable != "OwnedEngine" {
+		t.Fatalf("framework identity must come from its own public plist: %+v", env.WeChat.EngineCandidates[0])
+	}
+	if env.WeChat.EngineCandidates[1].BundleID != "" || env.WeChat.EngineCandidates[1].Executable != "" {
+		t.Fatal("missing framework metadata must not inherit another bundle's identity")
 	}
 	if env.WeChat.EngineCandidates[0].LoadStatus == "" {
 		t.Fatal("must distinguish static presence from loaded runtime state")

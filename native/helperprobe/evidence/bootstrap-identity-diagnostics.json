@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "scope": "Static bootstrap input and identity follow-up; public bundle metadata and owned website stub diagnostics",
+  "baseline_commit": "3c439ba99ec166a2972bfefe953443b7f8741143",
+  "new_engine_executions": 0,
+  "core_attempt_count_total": 2,
+  "third_core_attempted": false,
+  "sandbox_policy_changed": false,
+  "service_lookup_or_registration_attempted": false,
+  "engine_sha256": "c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736",
+  "bootstrap_inputs": {
+    "call_rva": "0x2bb73a8",
+    "x0": "value from imported bootstrap_port",
+    "x1": "formatted service string",
+    "x2": "receive-port output",
+    "name_format": "%s.MachPortRendezvousServer.%d",
+    "prefix_getter_rva": "0x1ffbd3c",
+    "pid_call_rva": "0x2bb7300",
+    "runtime_prefix": "not observed",
+    "bundle_identity_causation": "not proved"
+  },
+  "bounded_override_reference_scan": {
+    "text_rva_begin": "0x1ff0000",
+    "text_rva_end_exclusive": "0x2000000",
+    "bytes": 65536,
+    "target_data_page": "0xb95f000",
+    "target_interval": [
+      "0xb95f780",
+      "0xb95f7b0"
+    ],
+    "method": "ADRP decode plus following five instructions, ADD immediate and load/store unsigned immediate patterns",
+    "matched_adrp_rvas": [
+      "0x1ffbd50",
+      "0x1ffbd5c",
+      "0x1ffbd68",
+      "0x1ffbda4",
+      "0x1ffbdd8"
+    ],
+    "nonempty_override_setter_found": false,
+    "limits": "Local pattern scan only; no exclusion of indirect writes, other encodings or code outside the window"
+  },
+  "selected_symbol_names": {
+    "queries": [
+      "BaseBundleID",
+      "SetBaseBundle",
+      "BundleIdentifier",
+      "SetBundleID"
+    ],
+    "matching_names": [
+      "_kCFBundleIdentifierKey"
+    ],
+    "limit": "Symbol names do not exhaust stripped internal functions or every export"
+  },
+  "public_bundle_metadata": [
+    {
+      "path": "/Applications/WeChat.app/Contents/Info.plist",
+      "sha256": "6e6c895f87eca17caf596980d66e7a873e74b296be2ce2775724841f27664557",
+      "bundle_id": "com.tencent.xinWeChat",
+      "executable": "WeChat",
+      "mach_services_key_present": false
+    },
+    {
+      "path": "/Applications/WeChat.app/Contents/MacOS/WeChatAppEx.app/Contents/Info.plist",
+      "sha256": "d2d90e0311f86908eb896739204be10eb42427254f556326f64b040ac94f7c30",
+      "bundle_id": "com.tencent.flue.WeChatAppEx",
+      "executable": "WeChatAppEx",
+      "mach_services_key_present": false
+    },
+    {
+      "path": "/Applications/WeChat.app/Contents/MacOS/WeChatAppEx.app/Contents/Resources/WeChatAppEx Framework.framework/Versions/C/Resources/Info.plist",
+      "sha256": "2bcfd63d4dbaabed5786645f449c03c798e5006f83ad7f5111fce6f4984a369d",
+      "bundle_id": "com.tencent.flue.framework",
+      "executable": "WeChatAppEx Framework",
+      "mach_services_key_present": false
+    }
+  ],
+  "public_sdk_diagnostics": {
+    "source": "https://developers.weixin.qq.com/doc/oplatform/Website_App/WeChat_PC_APIs/guideline.md",
+    "saved_markdown_sha256": "03507a39dad18c421dd81a590805e5f43e97dfa5dea662cd8f6913b9e8fbfbce",
+    "documented_fields": [
+      "errcode",
+      "errmsg",
+      "actionId"
+    ],
+    "retained_fields": [
+      "safe integer errcode as sdk_result",
+      "bounded printable actionId as sdk_action_id"
+    ],
+    "raw_errmsg_retained": false,
+    "credential_values_retained": false,
+    "real_sdk_or_website_contacted": false,
+    "internal_engine_kr_exposed": false
+  },
+  "minimum_missing_observation": {
+    "value": "same-failure raw kr low 32 bits",
+    "alternatives": [
+      "explicit numeric value from complete same-failure log",
+      "verified four-byte snapshot at log object +0x12c"
+    ],
+    "new_sampler_implemented": false,
+    "new_signal_handler_installed": false,
+    "future_execution_requires_separate_explicit_contract": true
+  },
+  "evidence_ids": [
+    "ev_5ea637256e44bdfdb7e75110805eef847a6b9521b6c5278a19e29066caa52010",
+    "ev_be486645ed6a2667fc46c0ba5a5362c4aa88cd74196e27a2e194663c7a478a5a"
+  ],
+  "unknowns": [
+    "Actual attempt2 service name and override state",
+    "Nonempty override writer and its initialization path",
+    "Actual bootstrap domain and port ownership",
+    "Original kr and specific failure cause",
+    "Accepted business events, ready semantics and working native host"
+  ]
+}

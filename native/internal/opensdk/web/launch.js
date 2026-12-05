@@ -19,6 +19,21 @@
     throw makeError(stage, message);
   }
 
+  function sdkDiagnostics(reply, ticket, csrf) {
+    const diagnostics = {};
+    if (!reply || typeof reply !== 'object') return diagnostics;
+    if (Number.isSafeInteger(reply.errcode)) diagnostics.sdk_result = String(reply.errcode);
+    const actionID = reply.actionId;
+    // The documented correlation ID is optional. Never forward the raw reply,
+    // errmsg, one-use ticket, or a CSRF value as diagnostic output.
+    if (typeof actionID === 'string' && /^[\x21-\x7e]{1,256}$/.test(actionID) &&
+        !actionID.includes(ticket) &&
+        !Object.values(csrf).some(value => actionID.includes(value))) {
+      diagnostics.sdk_action_id = actionID;
+    }
+    return diagnostics;
+  }
+
   function decodePayload(encoded) {
     try {
       const binary = atob(encoded.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(encoded.length / 4) * 4, '='));
@@ -188,15 +203,17 @@
       sdkReply = await sdk.launchMiniProgram({
         appid: request.appid, userName: request.userName, path: request.path || '', ticket
       });
-    } catch (_) {
-      fail('sdk_rejected', '官方 SDK 未完成启动调用');
+    } catch (reply) {
+      const error = makeError('sdk_rejected', '官方 SDK 未完成启动调用');
+      Object.assign(error, sdkDiagnostics(reply, ticket, csrf));
+      throw error;
     }
-    const result = {
+    const result = Object.assign({
       stage: 'sdk_resolved',
-      sdk_result: sdkReply && typeof sdkReply.errcode !== 'undefined' ? String(sdkReply.errcode) : 'resolved',
+      sdk_result: 'resolved',
       target_original_id: request.userName,
       first_screen: 'not_observed'
-    };
+    }, sdkDiagnostics(sdkReply, ticket, csrf));
     onState(result);
     request = null;
     ticketReply = null;

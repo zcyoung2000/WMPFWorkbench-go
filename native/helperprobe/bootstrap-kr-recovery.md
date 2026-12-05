@@ -49,4 +49,6 @@
 
 本轮没有实施第 3 项，也没有改变 fatal handler、退出语义或调用任何内部方法。当前已证实的真实阻塞仍是异步 Mach rendezvous 的 `bootstrap_check_in` 非零返回检查；具体数值、实际服务名前缀和根本拒绝来源保持未知，宿主仍是 `probe_only`。
 
+后续对服务名输入、公开 bundle 身份、有限覆盖引用和官方 SDK `actionId` 的核对见 [身份与诊断边界](bootstrap-identity-diagnostics.md)。未恢复覆盖设置器，也未将 bundle ID 差异认定为失败原因。
+
 新静态 REA Evidence：`ev_1da178b1c0effe923d9749149cbdf215347423042c1b27f3bc5742c580bbf508`、`ev_33e8e62d6d2f14f8d266136a5d3d60fda5bc43fc44f877feb425c4e67c448435`、`ev_8c07f846cd24afd31fd424baaa46b58b3a31151d7fd961c295f38c1f88e7f018`。机器字段见 [可恢复范围摘要](evidence/bootstrap-kr-recovery.json)。完整私人诊断、原始指令列表及闭源映像均未提交。

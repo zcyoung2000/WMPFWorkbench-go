@@ -16,10 +16,38 @@
     "fatal_check_text": "Check failed: kr == KERN_SUCCESS",
     "fatal_operation_text": "bootstrap_check_in ",
     "service_name_format": "%s.MachPortRendezvousServer.%d",
-    "service_name_prefix_runtime_value": "not recovered",
+    "service_name_prefix_runtime_value": "not observed; cached override state is unknown",
+    "service_name_prefix_source": {
+      "getter_rva": "0x1ffbd3c",
+      "override_value_rva": "0xb95f788",
+      "override_present_flag_rva": "0xb95f7a0",
+      "override_storage_section": "__DATA,__common",
+      "fallback_branch_rva": "0x1ffbe20",
+      "fallback_literal_rva": "0xad59193",
+      "fallback_literal": "org.chromium.Chromium",
+      "fallback_length": 21,
+      "meaning": "used only when cached override is absent; actual attempt2 service name remains unobserved"
+    },
+    "service_name_pid_source": {
+      "call_rva": "0x2bb7300",
+      "import": "_getpid",
+      "got_rva": "0xb0e0218",
+      "import_ordinal": 327,
+      "fixup_page_membership_verified": true
+    },
     "logging_fatal_call_rva": "0x2bb757c",
     "recorded_return_frame_rva": "0x2bb7580",
     "terminal_trap_rva": "0x6433c28",
+    "terminal_direct_branch": {
+      "comparison_rva": "0x6433b68",
+      "equal_branch_rva": "0x6433b6c",
+      "destination_rva": "0x6433c28",
+      "compared_pair_rva": "0xb89af30",
+      "attempt2_x8": 0,
+      "attempt2_x9": 0,
+      "attempt2_cpsr": "0x60001000",
+      "interpretation": "recorded equality and Z flag agree with direct fatal branch; nearby substr guard is not proof of original failure"
+    },
     "got_bindings": [
       {
         "rva": "0xb0e5778",
@@ -39,7 +67,9 @@
       "ev_82f3f2141119fe942a923239022e0deb9736436697532d62512f695c1635fe4e",
       "ev_16b09d6aa2f1c6ef5bc346c9c53b489e96256b9f635d4fb7c030e9ca05d32404",
       "ev_edd4332bd01c511f10a3b5e4c92d9510ab655c4b21b6095f59941b542fc855bd",
-      "ev_ccc539e268db8915a40cbaee7c0f55426066e8525d54108501d2b1a1bda97362"
+      "ev_ccc539e268db8915a40cbaee7c0f55426066e8525d54108501d2b1a1bda97362",
+      "ev_abda6f91ac82c99bc2c886cb84022d738fbe48d8ccbbd398f851c3228183d254",
+      "ev_9f0439bbdb62dd95ab673540de4b3e34fae0f3c9d41a7c3028ec0ea0f19ac8db"
     ]
   },
   "conclusion": {

@@ -19,6 +19,18 @@
 
 静态 REA Evidence：`ev_82f3f2141119fe942a923239022e0deb9736436697532d62512f695c1635fe4e`、`ev_16b09d6aa2f1c6ef5bc346c9c53b489e96256b9f635d4fb7c030e9ca05d32404`、`ev_edd4332bd01c511f10a3b5e4c92d9510ab655c4b21b6095f59941b542fc855bd`、`ev_ccc539e268db8915a40cbaee7c0f55426066e8525d54108501d2b1a1bda97362`。raw container 文本地址减去 215711744 才是选定 arm64 `__TEXT` RVA；GOT 单独按 segment VM/file 映射核对。无全量反编译、目标附加、patch 或执行。
 
+## 服务名的条件前缀与直接 trap 分支
+
+沿已保存构造窗口中的两个确切调用继续核对，未重新执行引擎：
+
+- `%d` 参数来自 `0x2bb7300` 的调用，stub GOT `0xb0e0218` 属于已验证 chained-fixup 页，import ordinal 327 是 `_getpid`。
+- `%s` 的 pointer/length pair 来自 `0x1ffbd3c` 获取器。它检查 `__DATA,__common` 的覆盖值存在标记 `0xb95f7a0`；存在时返回缓存字符串 `0xb95f788` 的内容，否则 `0x1ffbe20` 返回 `0xad59193` 的字面值 **`org.chromium.Chromium`**，长度 21。
+- 因而静态上已恢复默认候选 `org.chromium.Chromium.MachPortRendezvousServer.<本进程PID>`，但第二次运行的覆盖标记未被观测。不能把该条件默认值写成实际服务名，更不能据此添加匹配规则。
+
+本地第二次 `.ips` 还保留 `x8=0`、`x9=0`、`CPSR=0x60001000`（Z=1）。日志函数在 `0x6433b68` 比较来自 `0xb89af30` 的两个字段，`0x6433b6c` 可直接跳到 `0x6433c28`；该路径与这些寄存器吻合，无需经过后面的 substr 边界错误分支。寄存器与窗口只能支持这条路径关系，不会恢复先前 `bootstrap_check_in` 的返回值。
+
+新增静态 Evidence：`ev_abda6f91ac82c99bc2c886cb84022d738fbe48d8ccbbd398f851c3228183d254`、`ev_9f0439bbdb62dd95ab673540de4b3e34fae0f3c9d41a7c3028ec0ea0f19ac8db`。导入名及字面值另用已有只读 Mach-O reader 复核 SHA、slice、segment 映射和 fixup 页成员。原调研线程恢复失败且未产出新报告；本次全部基于本地已存基线和这些定向窗口，没有新建研究线程。
+
 ## 同策略自有 fixture 与尚未恢复的值
 
 `--core-fixture-only` 经同一父进程、Begin/Go、继承 FD 和沙箱执行自有 `bootstrap-denied` fixture。它只尝试自己生成的 `org.wmpfworkbench.owned-probe.<本轮PID>`，不 lookup/访问已有服务，不使用引擎的真实服务名。实际结果：

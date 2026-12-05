@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "scope": "Bounded offline recovery assessment; no new target execution or permission change",
+  "base_commit": "5f146426ccf6c68e09454aa7222cea7611c5dbf4",
+  "engine_sha256": "c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736",
+  "ips_sha256": "d9484897b3ce58955e4dd21e6a913d176de213b6b59fe716a1577cbd30f6a2c7",
+  "real_core_attempts_total": 2,
+  "new_engine_executions": 0,
+  "permission_changes": [],
+  "status": {
+    "nonzero_return_proved": true,
+    "exact_return_code_recovered": false,
+    "return_code_destroyed_in_all_memory_proved": false,
+    "ready": false
+  },
+  "return_value_lifetime": {
+    "return_copy_rva": "0x2bb73ac",
+    "register": "x20; branch checks low32 w20",
+    "nonzero_branch_rva": "0x2bb73fc",
+    "fatal_argument_move_rva": "0x2bb7540",
+    "adapter_rva": "0x64674cc",
+    "adapter_argument": "x1 to x4",
+    "log_constructor_rva": "0x6465500",
+    "saved_low32_store_rva": "0x6465520",
+    "saved_low32_offset": "0x12c",
+    "saved_bytes": 4,
+    "converter_argument_load_rva": "0x6465570",
+    "converter_call_rva": "0x6465574",
+    "converter_import": {
+      "name": "_bootstrap_strerror",
+      "got_rva": "0xb0e5698",
+      "ordinal": 3192,
+      "fixup_page_verified": true
+    },
+    "fault_context": {
+      "x20_role": "log object candidate on matched caller path; contents not captured",
+      "x24_value": 22,
+      "x24_role": "saved errno, not bootstrap return",
+      "errno_accessor": {
+        "name": "___error",
+        "got_rva": "0xb0e0270",
+        "ordinal": 346,
+        "fixup_page_verified": true
+      }
+    }
+  },
+  "terminal_branch": {
+    "branch_rva": "0x6433b6c",
+    "destination_rva": "0x6433c28",
+    "compared_pair_rva": "0xb89af30",
+    "initializer_rva": "0x643392c",
+    "initializer_clears_compared_fields": true,
+    "compares_bootstrap_return": false,
+    "exact_code_bytes_match_ips_atPC_and_beforePC": true,
+    "numeric_kr_inference_permitted": false
+  },
+  "prefix_call_path": {
+    "getter_call_rva": "0x2bb72f8",
+    "getter_rva": "0x1ffbd3c",
+    "getter_result": "pointer/length pair",
+    "pid_call_rva": "0x2bb7300",
+    "pid_import": "_getpid",
+    "format": "%s.MachPortRendezvousServer.%d",
+    "bootstrap_argument": "x1 points to selected short-string or heap buffer",
+    "conditional_default": "org.chromium.Chromium",
+    "historical_override_flag_observed": false,
+    "historical_complete_name_observed": false
+  },
+  "artifact_coverage": {
+    "ips_raw_stack_bytes": false,
+    "ips_log_object_bytes": false,
+    "ips_per_frame_saved_register_bytes": false,
+    "ips_application_specific_fatal_message": false,
+    "ips_instructionByteStream": "code bytes only, independently matched to exact image",
+    "exact_owned_core_path": "/cores/core.14400",
+    "exact_owned_core_exists": false,
+    "broad_core_or_unified_log_search_performed": false,
+    "existing_rea_bundles": "crash metadata and static commands; no separate runtime memory image",
+    "historical_engine_log": "previously cleaned; only committed digest/summary retained",
+    "historical_implementation": "4920f5fe1790f339bc54407f338dbc3ef09ccc0c",
+    "journal_introduced_commit": "027282e",
+    "journal_available_in_attempt2": false,
+    "current_journal_version": 1,
+    "current_journal_captures_internal_kr": false,
+    "current_journal_captures_raw_registers_or_arbitrary_memory": false,
+    "negative_search_scope": "Only specified owned report, known helper artifacts and exact historical PID core path; no global absence claim"
+  },
+  "minimal_missing_evidence": [
+    {
+      "source": "existing complete owned fatal output",
+      "required": "An explicit numeric bootstrap_check_in error tied to this failure"
+    },
+    {
+      "source": "existing matching offline memory snapshot",
+      "required": "Four bytes at verified log object +0x12c plus PC/image/object provenance and mapping bounds"
+    },
+    {
+      "source": "future observation requiring a separate execution contract",
+      "required": "Low32 return before reuse or safe four-byte log-field copy, phase and monotonic time; current wrapper/observer is not such a source",
+      "implemented": false,
+      "allowed_by_current_no_third_core_contract": false
+    }
+  ],
+  "evidence_ids": [
+    "ev_1da178b1c0effe923d9749149cbdf215347423042c1b27f3bc5742c580bbf508",
+    "ev_33e8e62d6d2f14f8d266136a5d3d60fda5bc43fc44f877feb425c4e67c448435",
+    "ev_8c07f846cd24afd31fd424baaa46b58b3a31151d7fd961c295f38c1f88e7f018"
+  ],
+  "limits": [
+    "Own fixture return 1100 is not target history",
+    "No bootstrap service candidate was queried or registered",
+    "No debugger attach, target patch, signal-handler change or new Core run",
+    "Missing memory contents cannot be reconstructed from an address, code bytes, errno or hashes"
+  ]
+}

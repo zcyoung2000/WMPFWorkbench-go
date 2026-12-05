@@ -44,6 +44,8 @@ SDK `servers/bootstrap.h` 将 1100 定义为 `BOOTSTRAP_NOT_PRIVILEGED`。策略
 
 **目标原始 kr、运行时服务名前缀和具体 launchd/sandbox 拒绝记录尚未恢复。** fatal 日志执行期间会覆盖临时寄存器；不能拿报错时寄存器或 fixture 的 1100 冒充目标历史返回码，也不能由此声称“只要增加一条权限就能完成宿主”。
 
+后续已定位 `kr` 曾以 32 位值写入日志对象 `+0x12c`，并交给 `_bootstrap_strerror`。当前 `.ips`、历史父进程记录和现行 journal 均没有该字段的内容；保存点、覆盖路径、限定的 dump 检查及最小缺失观测见 [返回码的可恢复范围](bootstrap-kr-recovery.md)。这一区分保留了“值曾存在于内存”与“现有材料可读到它”的边界。
+
 后续真正推进 Core 需要明确 Mach rendezvous 的自有命名、bootstrap 域、端口所有权和最小 IPC 权限设计；这超出当前“维持默认 IPC 拒绝”的实验条件。本轮保持拒绝，没有为继续启动而自动允许注册、启动 AppEx、联网或读取私有目录。厂商授权、业务 ready 和其他启动资源也尚未验收，不能宣称只剩厂商条件。
 
 ## 崩溃后可恢复的自有记录

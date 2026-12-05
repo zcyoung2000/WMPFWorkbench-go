@@ -68,4 +68,8 @@
 (allow file-map-executable (literal "/usr/lib/dyld"))
 (allow file-read-data (literal "/dev/null"))
 
+; Public 32-bit page-size scalar used by sysconf(_SC_PAGESIZE), MIB {6,7}.
+; The modern hw.pagesize OID is distinct and remains denied. No prefix/write.
+(allow sysctl-read (sysctl-name "hw.pagesize_compat"))
+
 (deny network*)

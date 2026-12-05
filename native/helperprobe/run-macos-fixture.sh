@@ -244,9 +244,11 @@ start_runner() {
   done
   if [[ -z "$RUNNER_SESSION" || -z "$RUNNER_START" ]] || ! runner_identity_same; then
     echo "runner identity could not be established; refusing process-group signal" >&2
-    wait "$RUNNER" 2>/dev/null || true
-    RUNNER="" RUNNER_PGID="" RUNNER_SESSION="" RUNNER_START=""
-    return 1
+    if ! proc_is_live "$RUNNER"; then
+      wait "$RUNNER" 2>/dev/null || true
+      RUNNER="" RUNNER_PGID="" RUNNER_SESSION="" RUNNER_START=""
+    fi
+    exit 1 # cleanup reports any unverifiable live child; never block in wait
   fi
 }
 
@@ -341,8 +343,8 @@ wait_runner() {
         wait_for_runner_group_empty 10 || signal_runner_group KILL
         break
       fi
-      if ! proc_is_live "$WATCHDOG"; then
-        echo "watchdog exited while owned helper remained live; parent is enforcing TERM->KILL" >&2
+      if ! proc_is_live "$WATCHDOG" || (( SECONDS - RUNNER_START_SECONDS > ${RUNNER_TIMEOUT%.*} + 2 )); then
+        echo "watchdog exited or exceeded its deadline while owned helper remained live; parent is enforcing TERM->KILL" >&2
         signal_runner_group TERM
         wait_for_runner_group_empty 10 || signal_runner_group KILL
         break
@@ -393,7 +395,9 @@ wait_runner() {
 stop_runner() {
   [[ -n "$RUNNER" ]] || return 0
   signal_runner_group TERM
-  wait_for_runner_group_empty 10 || signal_runner_group KILL
+  # A Core supervisor owns a second child group and needs its fixed 500 ms
+  # grace plus scheduling/reap time before the shell escalates the supervisor.
+  wait_for_runner_group_empty 20 || signal_runner_group KILL
   wait_for_runner_group_empty 10 || echo "owned helper process group still has members after KILL (pgid=$RUNNER_PGID)" >&2
   if proc_is_live "$RUNNER"; then
     echo "runner remains live after bounded TERM/KILL; refusing unbounded wait (pid=$RUNNER)" >&2
@@ -413,7 +417,9 @@ cleanup() {
     rm -rf "$PARENT"
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [[ "$SUPERVISOR_FIXTURE_ONLY" -eq 1 ]]; then
   /usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$REAPER" "$ROOT/reaper_fixture.c"
@@ -576,6 +582,24 @@ if [[ "${WMPF_PROBE_DEBUG:-}" == "1" ]]; then cat "$PROFILE"; fi
 if [[ -e "$FORBIDDEN" || -e "$READ_CANARY" ]]; then echo "unexpected pre-existing outside marker" >&2; exit 1; fi
 printf 'self-owned read canary\n' >"$READ_CANARY"
 chmod 600 "$READ_CANARY"
+# Historical policy from b5fd99c, used ONLY with this owned fixture. Demonstrate
+# the actual root-read bug on our sibling canary, without reading private files.
+OLD_PROFILE="$SCRATCH/worker-old-read.sb"
+printf '%s\n' '(version 1)' '(deny default)' \
+  "(allow process-exec (literal \"$HOST\"))" \
+  '(allow file-read* (subpath "/"))' \
+  '(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/folders") (subpath "/private/tmp"))' \
+  "(allow file-write* (subpath \"$SCRATCH\"))" '(deny network*)' >"$OLD_PROFILE"
+export WMPF_PROBE_MARKER="$SCRATCH/old-constructor-ran.txt" \
+  WMPF_PROBE_READ_CANARY="$READ_CANARY" WMPF_PROBE_REPORT="$SCRATCH/old-read-observations.txt"
+start_runner /usr/bin/sandbox-exec -f "$OLD_PROFILE" "$HOST" >"$SCRATCH/old-read.log" 2>&1
+start_watchdog 15 0.5
+wait_runner
+unset WMPF_PROBE_MARKER WMPF_PROBE_READ_CANARY WMPF_PROBE_REPORT
+[[ "$RUNNER_STATUS" -eq 0 ]] || { /bin/cat "$SCRATCH/old-read.log" >&2; exit 1; }
+/usr/bin/grep -Fxq 'read_canary_success=1' "$SCRATCH/old-read-observations.txt"
+/usr/bin/grep -Fxq 'read_canary_errno=0' "$SCRATCH/old-read-observations.txt"
+echo "PASS: historical broad-read policy allowed the self-owned sibling canary (regression reproduced)"
 set +e
 export WMPF_PROBE_MARKER="$MARKER" WMPF_PROBE_REPORT="$REPORT" \
   WMPF_PROBE_FORBIDDEN="$FORBIDDEN" WMPF_PROBE_READ_CANARY="$READ_CANARY"
@@ -665,10 +689,31 @@ echo "PASS: sandboxed self-owned runner/watchdog normal, signal, timeout escalat
 
 # This is the EXACT parent/child protocol used by --engine-core-observe.
 # No engine is loaded by these fixtures, including fault and blocked-wrapper cases.
+# Reproduce the exact denial with ONLY the single scalar rule removed. Both
+# branches use the same owned Core supervisor handshake and scratch. No target.
+BASELINE_PROFILE="$SCRATCH/worker-no-pagesize.sb"
+/usr/bin/grep -Fv '(allow sysctl-read (sysctl-name "hw.pagesize_compat"))' "$PROFILE" >"$BASELINE_PROFILE"
+"$CORE_SUPERVISOR" "$BASELINE_PROFILE" "$CORE_FIXTURE" pagesize >"$SCRATCH/pagesize-denied.log" 2>&1
+/usr/bin/grep -Fq 'sysconf_value=-1 sysconf_errno=1' "$SCRATCH/pagesize-denied.log"
+/usr/bin/grep -Fq 'mib=6,7 mib_status=-1' "$SCRATCH/pagesize-denied.log"
+"$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" pagesize-check >"$SCRATCH/pagesize-allowed.log" 2>&1
+"$CORE_FIXTURE" pagesize-unconfined >"$SCRATCH/pagesize-reference.log"
+reference_pagesize="$(/usr/bin/awk '/^pagesize_observation/ { split($3,a,"="); print a[2] }' "$SCRATCH/pagesize-reference.log")"
+[[ "$reference_pagesize" =~ ^[1-9][0-9]*$ ]] || { echo "invalid public page size reference" >&2; exit 1; }
+/usr/bin/grep -Fq "sysconf_value=$reference_pagesize sysconf_errno=0" "$SCRATCH/pagesize-allowed.log"
+/usr/bin/grep -Fq "named_status=0 named_value=$reference_pagesize named_errno=0" "$SCRATCH/pagesize-allowed.log"
+/usr/bin/grep -Fq "mib_status=0 mib_value=$reference_pagesize mib_errno=0" "$SCRATCH/pagesize-allowed.log"
+/usr/bin/grep -Fq 'pagesize_mapping name=hw.pagesize_compat status=0 count=2 mib=6,7' "$SCRATCH/pagesize-reference.log"
+/usr/bin/grep -Fq 'unrelated_scalar sysctl_name=hw.ncpu status=-1 errno=1' "$SCRATCH/pagesize-allowed.log"
+/usr/bin/grep -Fq 'unrelated_scalar sysctl_name=hw.pagesize status=-1 errno=1' "$SCRATCH/pagesize-allowed.log"
+echo "PASS: exact hw.pagesize_compat read alone fixes sysconf/MIB/name query to $reference_pagesize; hw.ncpu and modern hw.pagesize remain denied"
+
 for core_case in returned blocked fault early-exit; do
   set +e
-  "$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" "$core_case" >"$SCRATCH/core-$core_case.log" 2>&1
-  core_status=$?
+  start_runner "$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" "$core_case" >"$SCRATCH/core-$core_case.log" 2>&1
+  start_watchdog 70 1
+  wait_runner
+  core_status="$RUNNER_STATUS"
   set -e
   /usr/bin/grep -Fq 'parent_reaped=1' "$SCRATCH/core-$core_case.log" || { /bin/cat "$SCRATCH/core-$core_case.log" >&2; exit 1; }
   if [[ "$core_case" == "early-exit" ]]; then
@@ -687,6 +732,38 @@ for core_case in returned blocked fault early-exit; do
   fi
 done
 echo "PASS: exact Core supervisor/handshake fixtures: returned, blocked, fault, early-exit; absolute <=6s kill and wait/reap"
+# Signal the same real supervisor, not its sandboxed child. The child is in a
+# different group and must be KILLed/reaped by that supervisor before it exits.
+start_runner "$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" blocked >"$SCRATCH/core-interrupted.log" 2>&1
+start_watchdog 5 0.5
+for ((i=0; i<100; i++)); do
+  /usr/bin/grep -Fq 'parent_core_deadline_armed' "$SCRATCH/core-interrupted.log" && break
+  sleep 0.01
+done
+/usr/bin/grep -Fq 'parent_core_deadline_armed' "$SCRATCH/core-interrupted.log" || { echo "interrupted fixture never reached begin" >&2; exit 1; }
+signal_runner_group TERM
+wait_runner
+[[ "$RUNNER_STATUS" -eq 3 ]] || { /bin/cat "$SCRATCH/core-interrupted.log" >&2; exit 1; }
+/usr/bin/grep -Fq 'interrupted=15' "$SCRATCH/core-interrupted.log"
+/usr/bin/grep -Fq 'parent_reaped=1' "$SCRATCH/core-interrupted.log"
+start_runner "$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" blocked >"$SCRATCH/core-cleanup.log" 2>&1
+for ((i=0; i<100; i++)); do
+  /usr/bin/grep -Fq 'parent_core_deadline_armed' "$SCRATCH/core-cleanup.log" && break
+  sleep 0.01
+done
+/usr/bin/grep -Fq 'parent_core_deadline_armed' "$SCRATCH/core-cleanup.log" || { echo "cleanup fixture never reached begin" >&2; exit 1; }
+stop_runner
+/usr/bin/grep -Fq 'interrupted=15' "$SCRATCH/core-cleanup.log"
+/usr/bin/grep -Fq 'parent_reaped=1' "$SCRATCH/core-cleanup.log"
+for core_case in returned blocked fault early-exit interrupted cleanup; do
+  /usr/bin/awk '/^owned_processes / { split($3,p,"="); split($4,c,"="); split($5,g,"="); if (c[2] == g[2] && p[2] != g[2]) ok=1 } END { exit !ok }' "$SCRATCH/core-$core_case.log" || { echo "supervisor/child group separation failed" >&2; exit 1; }
+  owned_child="$(/usr/bin/awk '/^owned_processes / { split($4,c,"="); print c[2] }' "$SCRATCH/core-$core_case.log")"
+  if /bin/ps -p "$owned_child" -o pid= | /usr/bin/grep -Eq '[0-9]'; then
+    echo "Core fixture child still present after reap (pid=$owned_child)" >&2
+    exit 1
+  fi
+done
+echo "PASS: actual Core supervisor interruption/cleanup reaps the separate owned child group; no fixture children remain"
 if [[ "$CORE_FIXTURE_ONLY" -eq 1 ]]; then exit 0; fi
 
 if [[ "$ENGINE_PROBE" -eq 1 ]]; then
@@ -725,8 +802,13 @@ if [[ "$ENGINE_PROBE" -eq 1 ]]; then
     export WMPF_PROBE_CORE_CONFIG="{\"wmpf_root_dir\":\"$SCRATCH/core-state\"}"
     echo "One reject-only public Core observation; parent arms 5s before call, hard-kills by fixed 0.5s grace. No policy widening or retry."
     set +e
-    "$CORE_SUPERVISOR" "$PROFILE" "$ENGINE_HOST" --core-observe >"$ENGINE_REPORT" 2>&1
-    core_status=$?
+    start_runner "$CORE_SUPERVISOR" "$PROFILE" "$ENGINE_HOST" --core-observe >"$ENGINE_REPORT" 2>&1
+    # The C parent enforces the precise 60s preflight + 5s Core + 500ms grace.
+    # This outer watchdog only bounds failure of our own supervisor and gives
+    # shell signal/EXIT cleanup a tracked process to notify and reap.
+    start_watchdog 70 1
+    wait_runner
+    core_status="$RUNNER_STATUS"
     set -e
     unset WMPF_PROBE_CORE_CONFIG
     /bin/cat "$ENGINE_REPORT"

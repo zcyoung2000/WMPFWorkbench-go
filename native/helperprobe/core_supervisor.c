@@ -72,6 +72,17 @@ int main(int argc, char **argv) {
         return 3;
     }
 
+    const pid_t child_group = getpgid(child);
+    printf("owned_processes supervisor_pid=%d supervisor_pgid=%d child_pid=%d child_pgid=%d\n",
+           getpid(), getpgrp(), child, child_group);
+    /* posix_spawn creates the group atomically. Keep the child unreaped until
+     * all group signals are sent; the numeric group cannot be reused. */
+    if (child_group != child || getpgrp() == child_group) {
+        (void)kill(child, SIGKILL);
+        while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {}
+        fputs("core_not_attempted=1; child process-group validation failed\n", stderr);
+        return 3;
+    }
     const uint64_t started = now_ms();
     uint64_t deadline = started + 60000; /* bounded loader/factory preflight */
     uint64_t call_begin = 0, terminated = 0;

@@ -1,11 +1,18 @@
 #!/bin/bash
 set -euo pipefail
 
+SUPERVISOR_FIXTURE_ONLY=0
 ENGINE_PROBE=0
 FACTORY_PROBE=0
 CONTRACT_PROBE=0
 ACTIVITY_PROBE=0
-if [[ "$#" -eq 1 && "$1" == "--engine-dlopen-symbol-probe" ]]; then
+CORE_OBSERVE=0
+CORE_FIXTURE_ONLY=0
+if [[ "$#" -eq 1 && "$1" == "--core-fixture-only" ]]; then
+  CORE_FIXTURE_ONLY=1
+elif [[ "$#" -eq 1 && "$1" == "--supervisor-fixture-only" ]]; then
+  SUPERVISOR_FIXTURE_ONLY=1
+elif [[ "$#" -eq 1 && "$1" == "--engine-dlopen-symbol-probe" ]]; then
   ENGINE_PROBE=1
 elif [[ "$#" -eq 1 && "$1" == "--engine-factory-probe" ]]; then
   ENGINE_PROBE=1
@@ -19,8 +26,14 @@ elif [[ "$#" -eq 1 && "$1" == "--engine-activity-probe" ]]; then
   FACTORY_PROBE=1
   CONTRACT_PROBE=1
   ACTIVITY_PROBE=1
+elif [[ "$#" -eq 1 && "$1" == "--engine-core-observe" ]]; then
+  ENGINE_PROBE=1
+  FACTORY_PROBE=1
+  CONTRACT_PROBE=1
+  ACTIVITY_PROBE=1
+  CORE_OBSERVE=1
 elif [[ "$#" -ne 0 ]]; then
-  echo "usage: $0 [--engine-dlopen-symbol-probe|--engine-factory-probe|--engine-contract-probe|--engine-activity-probe]" >&2
+  echo "usage: $0 [--supervisor-fixture-only|--engine-dlopen-symbol-probe|--engine-factory-probe|--engine-contract-probe|--engine-activity-probe|--engine-core-observe]" >&2
   exit 2
 fi
 
@@ -33,6 +46,25 @@ for tool in /usr/bin/clang /usr/bin/sandbox-exec /usr/bin/grep /usr/bin/sed /usr
 done
 
 ROOT="$(cd "$(dirname "$0")" && pwd -P)"
+APP="/Applications/WeChat.app"
+APPEX="$APP/Contents/MacOS/WeChatAppEx.app"
+APP_FRAMEWORKS="$APP/Contents/Frameworks"
+APPEX_RESOURCE_FRAMEWORK="$APPEX/Contents/Resources/WeChatAppEx Framework.framework"
+APPEX_BUNDLE_FRAMEWORK="$APPEX/Contents/Frameworks/WeChatAppEx Framework.framework"
+APPEX_FRAMEWORKS="$APPEX_BUNDLE_FRAMEWORK/Versions/C/Frameworks"
+APPEX_LIBRARIES="$APPEX_BUNDLE_FRAMEWORK/Versions/C/Libraries"
+ENGINE="$APPEX_RESOURCE_FRAMEWORK/Versions/C/WeChatAppEx Framework"
+if [[ -d "$APP" && -d "$APPEX" && -d "$APP_FRAMEWORKS" ]]; then
+  APP="$(cd "$APP" && pwd -P)"
+  APPEX="$(cd "$APPEX" && pwd -P)"
+  APP_FRAMEWORKS="$(cd "$APP_FRAMEWORKS" && pwd -P)"
+  APPEX_RESOURCE_FRAMEWORK="$(cd "$APPEX_RESOURCE_FRAMEWORK" && pwd -P)"
+  APPEX_BUNDLE_FRAMEWORK="$(cd "$APPEX_BUNDLE_FRAMEWORK" && pwd -P)"
+  APPEX_FRAMEWORKS="$(cd "$APPEX_FRAMEWORKS" && pwd -P)"
+  APPEX_LIBRARIES="$(cd "$APPEX_LIBRARIES" && pwd -P)"
+  ENGINE_DIR="$(cd "$(dirname "$ENGINE")" && pwd -P)"
+  ENGINE="$ENGINE_DIR/$(basename "$ENGINE")"
+fi
 PARENT_RAW="$(mktemp -d "/private/var/tmp/wmpf-helperprobe.XXXXXX")"
 PARENT="$(cd "$PARENT_RAW" && pwd -P)"
 SCRATCH="$PARENT/worker"
@@ -40,36 +72,390 @@ mkdir -m 700 "$SCRATCH"
 PROFILE="$SCRATCH/worker.sb"
 HOST="$SCRATCH/fixture-host"
 ENGINE_HOST="$SCRATCH/engine-host"
+OBSERVER_FIXTURE="$SCRATCH/observer-abi-fixture"
+CORE_FIXTURE="$SCRATCH/core-observation-fixture"
+CORE_SUPERVISOR="$SCRATCH/core-supervisor"
+REAPER="$SCRATCH/reaper-fixture"
 LIB="$SCRATCH/libwmpf_probe_fixture.dylib"
 MARKER="$SCRATCH/constructor-ran.txt"
 REPORT="$SCRATCH/constructor-observations.txt"
 ENGINE_REPORT="$SCRATCH/engine-probe.log"
 FORBIDDEN="$PARENT/escape-write.txt"
-RUNNER=""
-WATCHDOG=""
-cancel_watchdog() {
-  if [[ -n "$WATCHDOG" ]]; then
-    kill -TERM "$WATCHDOG" 2>/dev/null || true
-    wait "$WATCHDOG" 2>/dev/null || true
-    WATCHDOG=""
+READ_CANARY="$PARENT/read-canary.txt"
+RUNNER="" RUNNER_PGID="" RUNNER_SESSION="" RUNNER_START="" RUNNER_START_SECONDS=0 RUNNER_TIMEOUT=0 RUNNER_GRACE=0 RUNNER_STATUS=0
+WATCHDOG="" WATCHDOG_SESSION="" WATCHDOG_START="" WATCHDOG_STATE=""
+proc_fields() {
+  /bin/ps -o pid= -o pgid= -o sess= -o lstart= -o stat= -p "$1" 2>/dev/null || true
+}
+
+parse_proc_fields() {
+  local line="$1"
+  PROC_PID="" PROC_PGID="" PROC_SESSION="" PROC_START="" PROC_STAT=""
+  read -r PROC_PID PROC_PGID PROC_SESSION PROC_DOW PROC_MONTH PROC_DAY PROC_CLOCK PROC_YEAR PROC_STAT <<<"$line" || true
+  if [[ -n "$PROC_PID" && -n "$PROC_YEAR" ]]; then
+    PROC_START="$PROC_DOW $PROC_MONTH $PROC_DAY $PROC_CLOCK $PROC_YEAR"
   fi
 }
+
+proc_is_live() {
+  local line
+  line="$(proc_fields "$1")"
+  [[ -n "$line" ]] || return 1
+  parse_proc_fields "$line"
+  [[ -n "$PROC_STAT" && "${PROC_STAT:0:1}" != "Z" && "${PROC_STAT:0:1}" != "X" ]]
+}
+
+process_group_members() {
+  /bin/ps -o pid= -o pgid= -o sess= -o stat= -g "$1" 2>/dev/null || true
+}
+
+runner_group_has_members() {
+  [[ -n "$RUNNER_PGID" && -n "$RUNNER_SESSION" ]] || return 1
+  local line found=0 pid pgid session stat
+  while read -r pid pgid session stat; do
+    [[ -n "$pid" ]] || continue
+    [[ "${stat:0:1}" == "Z" || "${stat:0:1}" == "X" ]] && continue
+    [[ "$pgid" == "$RUNNER_PGID" && "$session" == "$RUNNER_SESSION" ]] || return 1
+    found=1
+  done < <(process_group_members "$RUNNER_PGID")
+  [[ "$found" -eq 1 ]]
+}
+
+runner_identity_same() {
+  [[ -n "$RUNNER" && -n "$RUNNER_PGID" && -n "$RUNNER_SESSION" && -n "$RUNNER_START" ]] || return 1
+  local line
+  line="$(proc_fields "$RUNNER")"
+  [[ -n "$line" ]] || return 1
+  parse_proc_fields "$line"
+  [[ "$PROC_PID" == "$RUNNER" && "$PROC_PGID" == "$RUNNER_PGID" &&
+     "$PROC_SESSION" == "$RUNNER_SESSION" && "$PROC_START" == "$RUNNER_START" ]]
+}
+
+runner_identity_matches() {
+  runner_identity_same || return 1
+  [[ -n "$PROC_STAT" && "${PROC_STAT:0:1}" != "Z" && "${PROC_STAT:0:1}" != "X" ]]
+}
+
+runner_group_owned() {
+  [[ -n "$RUNNER_PGID" && -n "$RUNNER_SESSION" ]] || return 1
+  local line
+  line="$(proc_fields "$RUNNER")"
+  if [[ -n "$line" ]]; then
+    parse_proc_fields "$line"
+    if [[ "$PROC_PID" == "$RUNNER" ]]; then
+      # A reused PID with a different start time is not authority to signal it.
+      if [[ "$PROC_PGID" == "$RUNNER_PGID" && "$PROC_SESSION" == "$RUNNER_SESSION" &&
+            "$PROC_START" == "$RUNNER_START" ]]; then return 0; fi
+      # The original process group can outlive its leader; its PGID is still
+      # reserved. Only signal members of that exact group/session.
+      [[ "$PROC_PGID" != "$RUNNER_PGID" ]] || return 1
+    fi
+  fi
+  runner_group_has_members
+}
+
+signal_runner_group() {
+  local signal="$1"
+  if runner_group_owned; then
+    /bin/kill "-$signal" -- "-$RUNNER_PGID" 2>/dev/null || true
+  fi
+}
+
+wait_for_runner_group_empty() {
+  local tenths="$1" i
+  for ((i=0; i<tenths; i++)); do
+    runner_group_has_members || return 0
+    sleep 0.05
+  done
+  ! runner_group_has_members
+}
+
+watchdog_identity_matches() {
+  [[ -n "$WATCHDOG" && -n "$WATCHDOG_SESSION" && -n "$WATCHDOG_START" ]] || return 1
+  local line
+  line="$(proc_fields "$WATCHDOG")"
+  [[ -n "$line" ]] || return 1
+  parse_proc_fields "$line"
+  [[ "$PROC_PID" == "$WATCHDOG" && "$PROC_PGID" == "$WATCHDOG" &&
+     "$PROC_SESSION" == "$WATCHDOG_SESSION" && "$PROC_START" == "$WATCHDOG_START" ]]
+}
+
+watchdog_group_has_members() {
+  [[ -n "$WATCHDOG" && -n "$WATCHDOG_SESSION" ]] || return 1
+  local pid pgid session found=0
+  while read -r pid pgid session stat; do
+    [[ -n "$pid" ]] || continue
+    [[ "${stat:0:1}" == "Z" || "${stat:0:1}" == "X" ]] && continue
+    [[ "$pgid" == "$WATCHDOG" && "$session" == "$WATCHDOG_SESSION" ]] || return 1
+    found=1
+  done < <(process_group_members "$WATCHDOG")
+  [[ "$found" -eq 1 ]]
+}
+
+stop_watchdog() {
+  if [[ -z "$WATCHDOG" ]]; then return 0; fi
+  local i
+  if watchdog_group_has_members; then /bin/kill -TERM -- "-$WATCHDOG" 2>/dev/null || true; fi
+  for ((i=0; i<10; i++)); do
+    proc_is_live "$WATCHDOG" || break
+    sleep 0.05
+  done
+  if watchdog_group_has_members; then /bin/kill -KILL -- "-$WATCHDOG" 2>/dev/null || true; fi
+  for ((i=0; i<10; i++)); do
+    proc_is_live "$WATCHDOG" || break
+    sleep 0.05
+  done
+  if proc_is_live "$WATCHDOG"; then
+    echo "watchdog did not exit after bounded TERM/KILL; refusing unbounded wait (pid=$WATCHDOG)" >&2
+    WATCHDOG="" WATCHDOG_SESSION="" WATCHDOG_START="" WATCHDOG_STATE=""
+    return 1
+  fi
+  wait "$WATCHDOG" 2>/dev/null || true
+  if watchdog_group_has_members; then
+    /bin/kill -KILL -- "-$WATCHDOG" 2>/dev/null || true
+  fi
+  WATCHDOG="" WATCHDOG_SESSION="" WATCHDOG_START="" WATCHDOG_STATE=""
+  return 0
+}
+
+cancel_watchdog() {
+  if [[ -n "$WATCHDOG" ]]; then stop_watchdog; fi
+}
+
+start_runner() {
+  /usr/bin/perl -e 'setpgrp(0, 0) or die "setpgrp: $!"; exec @ARGV or die "exec: $!"' "$@" &
+  RUNNER=$!
+  RUNNER_PGID="$RUNNER"
+  RUNNER_SESSION=""
+  RUNNER_START_SECONDS=$SECONDS
+  RUNNER_TIMEOUT=0 RUNNER_GRACE=0
+  local line i
+  for ((i=0; i<20; i++)); do
+    line="$(proc_fields "$RUNNER")"
+    if [[ -n "$line" ]]; then
+      parse_proc_fields "$line"
+      if [[ "$PROC_PID" == "$RUNNER" && "$PROC_PGID" == "$RUNNER_PGID" && -n "$PROC_SESSION" ]]; then
+        RUNNER_SESSION="$PROC_SESSION"
+        RUNNER_START="$PROC_START"
+        break
+      fi
+    fi
+    sleep 0.01
+  done
+  if [[ -z "$RUNNER_SESSION" || -z "$RUNNER_START" ]] || ! runner_identity_same; then
+    echo "runner identity could not be established; refusing process-group signal" >&2
+    wait "$RUNNER" 2>/dev/null || true
+    RUNNER="" RUNNER_PGID="" RUNNER_SESSION="" RUNNER_START=""
+    return 1
+  fi
+}
+
+start_watchdog() {
+  local timeout_seconds="$1" grace_seconds="$2"
+  local pid="$RUNNER" pgid="$RUNNER_PGID" session="$RUNNER_SESSION" start="$RUNNER_START"
+  RUNNER_TIMEOUT="$timeout_seconds" RUNNER_GRACE="$grace_seconds"
+  WATCHDOG_STATE="$SCRATCH/watchdog-$RUNNER.timed-out"
+  rm -f "$WATCHDOG_STATE"
+  /usr/bin/perl -e '
+    use strict;
+    my ($delay, $grace, $pid, $pgid, $session, $start, $state) = @ARGV;
+    setpgrp(0, 0) or die "setpgrp: $!";
+    $SIG{TERM} = sub { exit 0 };
+    select undef, undef, undef, $delay;
+    sub members {
+      my ($group) = @_;
+      my $members_output = `"/bin/ps" -o pid= -o pgid= -o sess= -o stat= -g $group 2>/dev/null`;
+      my @members;
+      for my $row (split /\n/, $members_output) {
+        my ($member_pid, $member_group, $member_session, $member_state) = split " ", $row;
+        next if !defined $member_pid || !defined $member_state || $member_state =~ /^[ZX]/;
+        push @members, [$member_pid, $member_group, $member_session];
+      }
+      return @members;
+    }
+    sub identity {
+      my ($target) = @_;
+      open my $ps, "-|", "/bin/ps", "-o", "pid=", "-o", "pgid=", "-o", "sess=", "-o", "lstart=", "-o", "stat=", "-p", $target or return;
+      my $row = <$ps>;
+      close $ps;
+      return unless defined $row;
+      my @fields = split " ", $row;
+      return unless @fields >= 9;
+      return ($fields[0], $fields[1], $fields[2], join(" ", @fields[3..7]), $fields[8]);
+    }
+    my @members = members($pgid);
+    exit 0 unless @members;
+    for my $member (@members) { exit 0 unless $member->[1] == $pgid && $member->[2] == $session; }
+    my @leader = identity($pid);
+    if (@leader) {
+      exit 0 unless $leader[0] == $pid && $leader[1] == $pgid && $leader[2] == $session && $leader[3] eq $start;
+    }
+    open my $state_file, ">", $state or exit 3;
+    print {$state_file} "timeout\n";
+    close $state_file;
+    kill "TERM", -$pgid;
+    select undef, undef, undef, $grace;
+    @members = members($pgid);
+    if (@members) {
+      my $safe = 1;
+      for my $member (@members) { $safe = 0 unless $member->[1] == $pgid && $member->[2] == $session; }
+      my @now = identity($pid);
+      if (@now) {
+        $safe = 0 unless $now[0] == $pid && $now[1] == $pgid && $now[2] == $session && $now[3] eq $start;
+      }
+      kill "KILL", -$pgid if $safe;
+    }
+    exit 0;
+  ' "$timeout_seconds" "$grace_seconds" "$pid" "$pgid" "$session" "$start" "$WATCHDOG_STATE" &
+  WATCHDOG=$!
+  local line i
+  WATCHDOG_SESSION="" WATCHDOG_START=""
+  for ((i=0; i<20; i++)); do
+    line="$(proc_fields "$WATCHDOG")"
+    if [[ -n "$line" ]]; then
+      parse_proc_fields "$line"
+      if [[ "$PROC_PID" == "$WATCHDOG" && "$PROC_PGID" == "$WATCHDOG" && -n "$PROC_SESSION" ]]; then
+        WATCHDOG_SESSION="$PROC_SESSION"
+        WATCHDOG_START="$PROC_START"
+        break
+      fi
+    fi
+    sleep 0.01
+  done
+  if [[ -z "$WATCHDOG_SESSION" || -z "$WATCHDOG_START" ]] || ! watchdog_identity_matches; then
+    echo "watchdog identity could not be established" >&2
+    stop_watchdog || true
+    return 1
+  fi
+}
+
+wait_runner() {
+  local status=0 i
+  if [[ -n "$RUNNER" ]]; then
+    # The separate watchdog is the primary timer. The parent monitors it and
+    # independently KILLs only the owned group if the watchdog exits early.
+    while runner_identity_matches; do
+      if [[ -z "$WATCHDOG" ]]; then
+        echo "parent has no watchdog for a live runner; enforcing TERM->KILL on its owned process group" >&2
+        signal_runner_group TERM
+        wait_for_runner_group_empty 10 || signal_runner_group KILL
+        break
+      fi
+      if ! proc_is_live "$WATCHDOG"; then
+        echo "watchdog exited while owned helper remained live; parent is enforcing TERM->KILL" >&2
+        signal_runner_group TERM
+        wait_for_runner_group_empty 10 || signal_runner_group KILL
+        break
+      fi
+      sleep 0.05
+    done
+    if runner_identity_matches; then
+      signal_runner_group KILL
+      for ((i=0; i<20; i++)); do
+        runner_identity_matches || break
+        sleep 0.05
+      done
+    fi
+    if proc_is_live "$RUNNER" && ! runner_identity_same; then
+      echo "runner identity changed while still live; refusing to signal or wait on an unverifiable PID (pid=$RUNNER)" >&2
+      RUNNER_STATUS=124
+      return 0
+    fi
+    if runner_identity_matches; then
+      echo "owned runner remains live after KILL; refusing unbounded wait (pid=$RUNNER)" >&2
+      RUNNER_STATUS=124
+      return 0
+    fi
+    if wait "$RUNNER"; then status=0; else status=$?; fi
+    if [[ -n "$WATCHDOG" ]]; then
+      if [[ -n "$WATCHDOG_STATE" && -f "$WATCHDOG_STATE" ]]; then
+        # The timeout fired: let the watchdog finish its TERM->KILL grace period.
+        for ((i=0; i<20; i++)); do
+          proc_is_live "$WATCHDOG" || break
+          sleep 0.05
+        done
+      fi
+      stop_watchdog || true
+    fi
+    # Reap any descendants that outlived the helper itself. They inherited this
+    # run's unique process group; no unrelated process is selected by name/PID.
+    if runner_group_has_members; then
+      signal_runner_group TERM
+      wait_for_runner_group_empty 10 || signal_runner_group KILL
+      wait_for_runner_group_empty 10 || echo "owned helper process group still has members after KILL (pgid=$RUNNER_PGID)" >&2
+    fi
+    RUNNER_STATUS=$status
+    RUNNER="" RUNNER_PGID="" RUNNER_SESSION="" RUNNER_START="" RUNNER_TIMEOUT=0 RUNNER_GRACE=0
+  fi
+  return 0
+}
+
+stop_runner() {
+  [[ -n "$RUNNER" ]] || return 0
+  signal_runner_group TERM
+  wait_for_runner_group_empty 10 || signal_runner_group KILL
+  wait_for_runner_group_empty 10 || echo "owned helper process group still has members after KILL (pgid=$RUNNER_PGID)" >&2
+  if proc_is_live "$RUNNER"; then
+    echo "runner remains live after bounded TERM/KILL; refusing unbounded wait (pid=$RUNNER)" >&2
+    return 1
+  fi
+  wait "$RUNNER" 2>/dev/null || true
+  RUNNER="" RUNNER_PGID="" RUNNER_SESSION="" RUNNER_START=""
+  return 0
+}
+
 cleanup() {
   cancel_watchdog
-  if [[ -n "$RUNNER" ]]; then kill "$RUNNER" 2>/dev/null || true; wait "$RUNNER" 2>/dev/null || true; fi
-  rm -rf "$PARENT"
+  stop_runner
+  if [[ "${WMPF_PROBE_KEEP:-0}" == "1" ]]; then
+    echo "preserved helperprobe scratch for inspection: $PARENT" >&2
+  else
+    rm -rf "$PARENT"
+  fi
 }
 trap cleanup EXIT INT TERM
 
-# Render the checked-in policy with this run's private scratch paths. The
-# scratch path contains no sed delimiter, and the exact policy remains reviewed
-# in worker.sb.template rather than being hidden inside the shell script.
-/usr/bin/sed \
-  -e "s|@HOST@|$HOST|g" \
-  -e "s|@ENGINE_HOST@|$ENGINE_HOST|g" \
-  -e "s|@SCRATCH@|$SCRATCH|g" \
-  "$ROOT/worker.sb.template" >"$PROFILE"
-if [[ "${WMPF_PROBE_DEBUG:-}" == "1" ]]; then cat "$PROFILE"; fi
+if [[ "$SUPERVISOR_FIXTURE_ONLY" -eq 1 ]]; then
+  /usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$REAPER" "$ROOT/reaper_fixture.c"
+  chmod 700 "$REAPER"
+  echo "NOTICE: exercising only self-built process supervision outside Seatbelt; this does not validate the engine sandbox."
+  start_runner "$REAPER" normal >"$SCRATCH/reaper-normal.log" 2>&1
+  start_watchdog 5 0.5
+  wait_runner
+  REAPER_NORMAL_STATUS="$RUNNER_STATUS"
+  start_runner "$REAPER" self-term >"$SCRATCH/reaper-signal.log" 2>&1
+  start_watchdog 5 0.5
+  wait_runner
+  REAPER_SIGNAL_STATUS="$RUNNER_STATUS"
+  REAPER_CHILD_PID="$SCRATCH/reaper-child.pid"
+  start_runner "$REAPER" ignore-term-child "$REAPER_CHILD_PID" >"$SCRATCH/reaper-timeout.log" 2>&1
+  start_watchdog 0.2 0.5
+  REAPER_TIMEOUT_PGID="$RUNNER_PGID"
+  wait_runner
+  REAPER_TIMEOUT_STATUS="$RUNNER_STATUS"
+  [[ -s "$REAPER_CHILD_PID" ]] || { echo "timeout fixture did not create its owned child" >&2; exit 1; }
+  REAPER_CHILD="$(/bin/cat "$REAPER_CHILD_PID")"
+  if /bin/ps -o pid= -o pgid= -p "$REAPER_CHILD" 2>/dev/null | /usr/bin/awk -v child="$REAPER_CHILD" -v pgid="$REAPER_TIMEOUT_PGID" '$1 == child && $2 == pgid { found=1 } END { exit !found }'; then
+    echo "TERM->KILL supervisor left its owned child running" >&2
+    exit 1
+  fi
+  start_runner "$REAPER" ignore-term-child "$REAPER_CHILD_PID" >"$SCRATCH/reaper-cleanup.log" 2>&1
+  sleep 0.1
+  REAPER_CLEANUP_PGID="$RUNNER_PGID"
+  stop_runner
+  REAPER_CLEANUP_STATUS=$?
+  [[ "$REAPER_NORMAL_STATUS" -eq 0 ]] || { echo "reaper normal-exit case failed: $REAPER_NORMAL_STATUS" >&2; exit 1; }
+  [[ "$REAPER_SIGNAL_STATUS" -eq 143 ]] || { echo "reaper signal case failed: $REAPER_SIGNAL_STATUS" >&2; exit 1; }
+  [[ "$REAPER_TIMEOUT_STATUS" -eq 137 ]] || { echo "reaper TERM->KILL case failed: $REAPER_TIMEOUT_STATUS" >&2; exit 1; }
+  [[ -z "$RUNNER" && -z "$RUNNER_PGID" ]] || { echo "reaper cleanup did not clear owned runner identity" >&2; exit 1; }
+  [[ "$REAPER_CLEANUP_STATUS" -eq 0 ]] || { echo "reaper cleanup case failed: $REAPER_CLEANUP_STATUS" >&2; exit 1; }
+  if /bin/ps -o pid= -o pgid= -g "$REAPER_CLEANUP_PGID" | /usr/bin/awk -v pgid="$REAPER_CLEANUP_PGID" '$2 == pgid { found=1 } END { exit !found }'; then
+    echo "cleanup left members in its owned helper process group" >&2
+    exit 1
+  fi
+  echo "PASS: standalone self-owned runner/watchdog normal, signal, TERM->KILL child-group, and cleanup cases"
+  exit 0
+fi
 
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -dynamiclib -I "$ROOT" \
   -o "$LIB" "$ROOT/fixture.c"
@@ -77,23 +463,128 @@ if [[ "${WMPF_PROBE_DEBUG:-}" == "1" ]]; then cat "$PROFILE"; fi
   -o "$HOST" "$ROOT/host.c" "$ROOT/memory_probe.c" "$ROOT/activity_probe.c" -ldl
 chmod 700 "$HOST"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$ENGINE_HOST" \
-  "$ROOT/engine_host.c" "$ROOT/memory_probe.c" "$ROOT/activity_probe.c" -ldl
+  "$ROOT/engine_host.c" "$ROOT/memory_probe.c" "$ROOT/activity_probe.c" \
+  "$ROOT/observer_probe.c" "$ROOT/observer_trampolines.S" "$ROOT/core_control.c" -pthread -ldl
 chmod 700 "$ENGINE_HOST"
+/usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" -o "$OBSERVER_FIXTURE" \
+  "$ROOT/observer_abi_fixture.c" "$ROOT/observer_probe.c" \
+  "$ROOT/memory_probe.c" "$ROOT/observer_trampolines.S" -pthread
+chmod 700 "$OBSERVER_FIXTURE"
+/usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" -o "$CORE_FIXTURE" \
+  "$ROOT/core_observation_fixture.c" "$ROOT/core_control.c" \
+  "$ROOT/observer_probe.c" "$ROOT/memory_probe.c" "$ROOT/observer_trampolines.S" -pthread
+/usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$CORE_SUPERVISOR" "$ROOT/core_supervisor.c"
+chmod 700 "$CORE_FIXTURE" "$CORE_SUPERVISOR"
+/usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$REAPER" \
+  "$ROOT/reaper_fixture.c"
+chmod 700 "$REAPER"
 
-if [[ -e "$FORBIDDEN" ]]; then echo "unexpected pre-existing outside marker" >&2; exit 1; fi
+DYLD_CACHE_DIR="/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld"
+DYLD_CACHE_RULES="$SCRATCH/dyld-cache.rules"
+SYSTEM_DEP_RULES="$SCRATCH/system-dependencies.rules"
+if [[ ! -d "$DYLD_CACHE_DIR" ]]; then
+  echo "system dyld shared-cache directory is missing; refusing to broaden read access" >&2
+  exit 3
+fi
+DYLD_CACHE_REAL="$(cd "$DYLD_CACHE_DIR" && pwd -P)"
+: >"$DYLD_CACHE_RULES"
+DYLD_CACHE_COUNT=0
+while IFS= read -r cache_file; do
+  cache_name="${cache_file##*/}"
+  [[ "$cache_name" =~ ^dyld_shared_cache_arm64e([.][A-Za-z0-9_-]+)*$ ]] || {
+    echo "unexpected entry in dyld cache directory: $cache_name" >&2
+    exit 3
+  }
+  printf '(allow file-read-data (literal "%s"))\n' "$cache_file" >>"$DYLD_CACHE_RULES"
+  printf '(allow file-read-xattr (literal "%s"))\n' "$cache_file" >>"$DYLD_CACHE_RULES"
+  printf '(allow file-read-data (literal "/System/Cryptexes/OS/System/Library/dyld/%s"))\n' "$cache_name" >>"$DYLD_CACHE_RULES"
+  printf '(allow file-read-xattr (literal "/System/Cryptexes/OS/System/Library/dyld/%s"))\n' "$cache_name" >>"$DYLD_CACHE_RULES"
+  printf '(allow file-map-executable (literal "%s"))\n' "$cache_file" >>"$DYLD_CACHE_RULES"
+  printf '(allow file-map-executable (literal "/System/Cryptexes/OS/System/Library/dyld/%s"))\n' "$cache_name" >>"$DYLD_CACHE_RULES"
+  DYLD_CACHE_COUNT=$((DYLD_CACHE_COUNT + 1))
+done < <(/usr/bin/find "$DYLD_CACHE_REAL" -maxdepth 1 -type f -print | /usr/bin/sort)
+if [[ "$DYLD_CACHE_COUNT" -eq 0 ]]; then
+  echo "system dyld shared-cache directory contains no regular cache files" >&2
+  exit 3
+fi
+: >"$SYSTEM_DEP_RULES"
+SYSTEM_DEP_COUNT=0
+if [[ -f "$ENGINE" ]]; then
+  while IFS= read -r dependency; do
+    case "$dependency" in
+      "$LIB") continue ;; # own fixture install-name, already under scratch
+      /System/Library/Frameworks/*)
+        framework="${dependency%%.framework/*}.framework"
+        [[ "$framework" == /System/Library/Frameworks/*.framework ]] || {
+          echo "unexpected system framework dependency: $dependency" >&2
+          exit 3
+        }
+        printf '(allow file-read-data (subpath "%s"))\n' "$framework" >>"$SYSTEM_DEP_RULES"
+        printf '(allow file-read-xattr (subpath "%s"))\n' "$framework" >>"$SYSTEM_DEP_RULES"
+        printf '(allow file-map-executable (subpath "%s"))\n' "$framework" >>"$SYSTEM_DEP_RULES"
+        SYSTEM_DEP_COUNT=$((SYSTEM_DEP_COUNT + 1))
+        ;;
+      /usr/lib/*)
+        [[ "$dependency" =~ ^/usr/lib/lib[A-Za-z0-9._-]+$ ]] || {
+          echo "unexpected /usr/lib dependency: $dependency" >&2
+          exit 3
+        }
+        printf '(allow file-read-data (literal "%s"))\n' "$dependency" >>"$SYSTEM_DEP_RULES"
+        printf '(allow file-read-xattr (literal "%s"))\n' "$dependency" >>"$SYSTEM_DEP_RULES"
+        printf '(allow file-map-executable (literal "%s"))\n' "$dependency" >>"$SYSTEM_DEP_RULES"
+        SYSTEM_DEP_COUNT=$((SYSTEM_DEP_COUNT + 1))
+        ;;
+      *)
+        echo "unexpected non-bundled dependency in pinned engine: $dependency" >&2
+        exit 3
+        ;;
+    esac
+  done < <(
+    for image in "$ENGINE" "$HOST" "$ENGINE_HOST" "$OBSERVER_FIXTURE" "$CORE_FIXTURE" "$REAPER" "$LIB"; do
+      [[ -f "$image" ]] || continue
+      /usr/bin/otool -arch arm64 -L "$image" || exit 3
+    done | /usr/bin/awk 'NR > 1 && $1 ~ /^\// && $1 !~ /:$/ { print $1 }' | /usr/bin/sort -u
+  )
+fi
+if [[ "$SYSTEM_DEP_COUNT" -eq 0 ]]; then
+  echo "no explicit system dependencies found; refusing to add a broad system read rule" >&2
+  exit 3
+fi
+PROFILE_TEMPLATE="$SCRATCH/worker.sb.in"
+/usr/bin/sed \
+  -e "s|@HOST@|$HOST|g" \
+  -e "s|@ENGINE_HOST@|$ENGINE_HOST|g" \
+  -e "s|@OBSERVER_FIXTURE@|$OBSERVER_FIXTURE|g" \
+  -e "s|@CORE_FIXTURE@|$CORE_FIXTURE|g" \
+  -e "s|@REAPER@|$REAPER|g" \
+  -e "s|@SCRATCH@|$SCRATCH|g" \
+  -e "s|@PARENT@|$PARENT|g" \
+  -e "s|@APP@|$APP|g" \
+  -e "s|@APPEX_RESOURCE_FRAMEWORK@|$APPEX_RESOURCE_FRAMEWORK|g" \
+  -e "s|@APPEX_FRAMEWORKS@|$APPEX_FRAMEWORKS|g" \
+  -e "s|@APPEX_LIBRARIES@|$APPEX_LIBRARIES|g" \
+  -e "s|@APP_FRAMEWORKS@|$APP_FRAMEWORKS|g" \
+  "$ROOT/worker.sb.template" >"$PROFILE_TEMPLATE"
+/usr/bin/awk -v system_deps="$SYSTEM_DEP_RULES" -v cache_rules="$DYLD_CACHE_RULES" '
+  $0 == "@SYSTEM_DEPENDENCY_ALLOWLIST@" { while ((getline line < system_deps) > 0) print line; close(system_deps); next }
+  $0 == "@DYLD_CACHE_ALLOWLIST@" { while ((getline line < cache_rules) > 0) print line; close(cache_rules); next }
+  { print }
+' "$PROFILE_TEMPLATE" >"$PROFILE"
+if [[ "${WMPF_PROBE_DEBUG:-}" == "1" ]]; then cat "$PROFILE"; fi
+
+
+if [[ -e "$FORBIDDEN" || -e "$READ_CANARY" ]]; then echo "unexpected pre-existing outside marker" >&2; exit 1; fi
+printf 'self-owned read canary\n' >"$READ_CANARY"
+chmod 600 "$READ_CANARY"
 set +e
-WMPF_PROBE_MARKER="$MARKER" WMPF_PROBE_REPORT="$REPORT" WMPF_PROBE_FORBIDDEN="$FORBIDDEN" \
-  /usr/bin/sandbox-exec -f "$PROFILE" "$HOST" >"$SCRATCH/fixture-probe.log" &
-RUNNER=$!
-(/usr/bin/perl -e 'sleep $ARGV[0]; kill "TERM", $ARGV[1]' 15 "$RUNNER") &
-WATCHDOG=$!
-wait "$RUNNER"
-STATUS=$?
-RUNNER=""
-cancel_watchdog
-WATCHDOG=""
-set -e
-if [[ "$STATUS" -ne 0 ]]; then echo "sandbox fixture exited with status $STATUS" >&2; exit "$STATUS"; fi
+export WMPF_PROBE_MARKER="$MARKER" WMPF_PROBE_REPORT="$REPORT" \
+  WMPF_PROBE_FORBIDDEN="$FORBIDDEN" WMPF_PROBE_READ_CANARY="$READ_CANARY"
+start_runner /usr/bin/sandbox-exec -f "$PROFILE" "$HOST" >"$SCRATCH/fixture-probe.log" 2>&1
+start_watchdog 15 0.5
+wait_runner
+STATUS="$RUNNER_STATUS"
+unset WMPF_PROBE_MARKER WMPF_PROBE_REPORT WMPF_PROBE_FORBIDDEN WMPF_PROBE_READ_CANARY
+if [[ "$STATUS" -ne 0 ]]; then /bin/cat "$SCRATCH/fixture-probe.log" >&2; echo "sandbox fixture exited with status $STATUS" >&2; exit "$STATUS"; fi
 [[ -f "$MARKER" ]] || { echo "fixture constructor did not write its permitted scratch marker" >&2; exit 1; }
 [[ ! -e "$FORBIDDEN" ]] || { echo "sandbox failed: fixture wrote outside its private worker directory" >&2; exit 1; }
 [[ -f "$REPORT" ]] || { echo "fixture did not report attempted side effects" >&2; exit 1; }
@@ -102,24 +593,104 @@ if [[ "$STATUS" -ne 0 ]]; then echo "sandbox fixture exited with status $STATUS"
 /usr/bin/grep -Fq 'fixture contract: versions=1667/26333 primary_address_point=1 secondary_address_point=1 primary_entry=1 secondary_entry=1 metadata_minus8_zero=1 primary_read_only=1 secondary_read_only=1 metadata_read_only=1' "$SCRATCH/fixture-probe.log" || { echo "fixture address-point contract checks did not pass" >&2; exit 1; }
 /usr/bin/grep -Fq 'fixture QueryInterface null output: signed32=-1 unsigned32=4294967295' "$SCRATCH/fixture-probe.log" || { echo "fixture QueryInterface return-width check did not pass" >&2; exit 1; }
 /usr/bin/grep -Eq 'fixture activity: complete=1 role_distinct=1 not_ready_complete=0 bad_root_task_status=[^ ]+ boundary_task_status=[^ ]+ bounded_ms=[0-9]+$' "$SCRATCH/fixture-probe.log" || { echo "fixture activity snapshot checks did not pass" >&2; exit 1; }
+/usr/bin/grep -Eq '^read_canary_success=0$' "$REPORT" || { echo "sandbox unexpectedly allowed the sibling read canary" >&2; exit 1; }
+/usr/bin/grep -Eq '^read_canary_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox did not report a denied sibling read canary" >&2; exit 1; }
 /usr/bin/grep -Eq '^outside_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox failed to deny writes outside worker" >&2; exit 1; }
 /usr/bin/grep -Eq '^network_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox failed to deny loopback network socket activity" >&2; exit 1; }
 /usr/bin/grep -Eq '^home_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox failed to deny access to the current user's HOME" >&2; exit 1; }
+/usr/bin/grep -Eq '^unknown_exec_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox failed to deny an executable outside the allowlist" >&2; exit 1; }
+/usr/bin/grep -Eq '^fork_errno=[1-9][0-9]*$' "$REPORT" || { echo "sandbox failed to deny fork" >&2; exit 1; }
 echo "PASS: self-owned fixture constructor ran only in disposable sandbox"
 echo "PASS: known self-owned C ABI call returned 42"
 echo "PASS: fixture validates argument errors, overflow, alignment, region bounds, and read/write permissions"
 echo "PASS: fixture validates primary/secondary address points, version leaves, QueryInterface null-output rejection, and 32-bit return width"
 echo "PASS: fixture validates bounded activity snapshots, role distinction, missing fields, and boundary rejection"
+echo "PASS: read-canary outside scratch was denied by the explicit allowlist"
 echo "PASS: write outside private worker was denied"
 echo "PASS: loopback network socket was denied"
 echo "PASS: HOME read access was denied without changing HOME"
-echo "PASS: fixture tree and all child processes were removed"
+echo "PASS: unknown executable and fork were denied"
+echo "PASS: fixture process children were reaped"
+
+start_runner /usr/bin/sandbox-exec -f "$PROFILE" "$OBSERVER_FIXTURE" \
+  >"$SCRATCH/observer-abi.log" 2>&1
+start_watchdog 15 0.5
+wait_runner
+OBSERVER_STATUS="$RUNNER_STATUS"
+if [[ "$OBSERVER_STATUS" -ne 0 ]]; then
+  /bin/cat "$SCRATCH/observer-abi.log" >&2
+  echo "self-owned observer ABI fixture exited with status $OBSERVER_STATUS" >&2
+  exit "$OBSERVER_STATUS"
+fi
+/usr/bin/grep -Fq 'PASS: self-owned observer ABI fixture verified all six arm64 slots' "$SCRATCH/observer-abi.log" || { /bin/cat "$SCRATCH/observer-abi.log" >&2; echo "observer slot ABI checks did not pass" >&2; exit 1; }
+/usr/bin/grep -Fq 'PASS: payload cap, invalid pointer rejection, overflow cap, and stop gate verified' "$SCRATCH/observer-abi.log" || { /bin/cat "$SCRATCH/observer-abi.log" >&2; echo "observer recorder bounds checks did not pass" >&2; exit 1; }
+echo "PASS: six-slot raw arm64 observer and bounded recorder fixture passed under the exact sandbox"
+
+# Exercise the same process-group supervisor with only self-owned binaries:
+# normal exit, a self-signal, TERM-ignoring timeout escalation, and cleanup.
+set +e
+start_runner /usr/bin/sandbox-exec -f "$PROFILE" "$REAPER" normal \
+  >"$SCRATCH/reaper-normal.log" 2>&1
+start_watchdog 5 0.5
+wait_runner
+REAPER_NORMAL_STATUS="$RUNNER_STATUS"
+start_runner /usr/bin/sandbox-exec -f "$PROFILE" "$REAPER" self-term \
+  >"$SCRATCH/reaper-signal.log" 2>&1
+start_watchdog 5 0.5
+wait_runner
+REAPER_SIGNAL_STATUS="$RUNNER_STATUS"
+start_runner /usr/bin/sandbox-exec -f "$PROFILE" "$REAPER" ignore-term \
+  >"$SCRATCH/reaper-timeout.log" 2>&1
+start_watchdog 0.1 0.1
+wait_runner
+REAPER_TIMEOUT_STATUS="$RUNNER_STATUS"
+start_runner /usr/bin/sandbox-exec -f "$PROFILE" "$REAPER" ignore-term \
+  >"$SCRATCH/reaper-cleanup.log" 2>&1
+sleep 0.1
+REAPER_CLEANUP_PGID="$RUNNER_PGID"
+stop_runner
+REAPER_CLEANUP_STATUS=$?
+
+set -e
+[[ "$REAPER_NORMAL_STATUS" -eq 0 ]] || { echo "reaper normal-exit case failed: $REAPER_NORMAL_STATUS" >&2; exit 1; }
+[[ "$REAPER_SIGNAL_STATUS" -eq 143 ]] || { echo "reaper signal case failed: $REAPER_SIGNAL_STATUS" >&2; exit 1; }
+[[ "$REAPER_TIMEOUT_STATUS" -eq 137 ]] || { echo "reaper TERM->KILL case failed: $REAPER_TIMEOUT_STATUS" >&2; exit 1; }
+[[ -z "$RUNNER" && -z "$RUNNER_PGID" ]] || { echo "reaper cleanup did not clear owned runner identity" >&2; exit 1; }
+[[ "$REAPER_CLEANUP_STATUS" -eq 0 ]] || { echo "reaper cleanup case failed: $REAPER_CLEANUP_STATUS" >&2; exit 1; }
+if /bin/ps -o pid= -o pgid= -g "$REAPER_CLEANUP_PGID" | /usr/bin/awk -v pgid="$REAPER_CLEANUP_PGID" '$2 == pgid { found=1 } END { exit !found }'; then
+  echo "cleanup left members in its owned helper process group" >&2
+  exit 1
+fi
+echo "PASS: sandboxed self-owned runner/watchdog normal, signal, timeout escalation, and cleanup cases"
+
+# This is the EXACT parent/child protocol used by --engine-core-observe.
+# No engine is loaded by these fixtures, including fault and blocked-wrapper cases.
+for core_case in returned blocked fault early-exit; do
+  set +e
+  "$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" "$core_case" >"$SCRATCH/core-$core_case.log" 2>&1
+  core_status=$?
+  set -e
+  /usr/bin/grep -Fq 'parent_reaped=1' "$SCRATCH/core-$core_case.log" || { /bin/cat "$SCRATCH/core-$core_case.log" >&2; exit 1; }
+  if [[ "$core_case" == "early-exit" ]]; then
+    [[ "$core_status" -eq 3 ]] || { echo "early-exit fixture must fail closed" >&2; exit 1; }
+    /usr/bin/grep -Fq 'core_not_attempted=1' "$SCRATCH/core-$core_case.log"
+  else
+    [[ "$core_status" -eq 0 ]] || { /bin/cat "$SCRATCH/core-$core_case.log" >&2; exit 1; }
+    /usr/bin/grep -Fq 'parent_core_deadline_armed' "$SCRATCH/core-$core_case.log"
+    if [[ "$core_case" == "fault" ]]; then
+      /usr/bin/grep -Fq 'target_exit_or_signal signal=6' "$SCRATCH/core-$core_case.log"
+    else
+      /usr/bin/grep -Fq 'observer_cutoff_snapshot=printed' "$SCRATCH/core-$core_case.log"
+      /usr/bin/grep -Fq 'handler_event_rejected_raw_id=0x00000007' "$SCRATCH/core-$core_case.log"
+      /usr/bin/awk '/^parent_hard_kill / { split($2,a,"="); if (a[2] >= 5000 && a[2] <= 6000) ok=1 } END { exit !ok }' "$SCRATCH/core-$core_case.log" || { /bin/cat "$SCRATCH/core-$core_case.log" >&2; echo "absolute core deadline fixture failed" >&2; exit 1; }
+    fi
+  fi
+done
+echo "PASS: exact Core supervisor/handshake fixtures: returned, blocked, fault, early-exit; absolute <=6s kill and wait/reap"
+if [[ "$CORE_FIXTURE_ONLY" -eq 1 ]]; then exit 0; fi
 
 if [[ "$ENGINE_PROBE" -eq 1 ]]; then
-  APP="/Applications/WeChat.app"
-  APPEX="$APP/Contents/MacOS/WeChatAppEx.app"
   APPEX_INFO="$APPEX/Contents/Info.plist"
-  ENGINE="$APPEX/Contents/Resources/WeChatAppEx Framework.framework/Versions/C/WeChatAppEx Framework"
   EXPECTED_SHA256="c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736"
   EXPECTED_WECHAT_VERSION="4.2.1"
   EXPECTED_APPEX_VERSION="2.5.9.26333"
@@ -149,7 +720,18 @@ if [[ "$ENGINE_PROBE" -eq 1 ]]; then
   else
     echo "The helper only performs dlsym presence checks; no factory/C++ interface or applet is called."
   fi
-  set +e
+  if [[ "$CORE_OBSERVE" -eq 1 ]]; then
+    mkdir -m 700 "$SCRATCH/core-state"
+    export WMPF_PROBE_CORE_CONFIG="{\"wmpf_root_dir\":\"$SCRATCH/core-state\"}"
+    echo "One reject-only public Core observation; parent arms 5s before call, hard-kills by fixed 0.5s grace. No policy widening or retry."
+    set +e
+    "$CORE_SUPERVISOR" "$PROFILE" "$ENGINE_HOST" --core-observe >"$ENGINE_REPORT" 2>&1
+    core_status=$?
+    set -e
+    unset WMPF_PROBE_CORE_CONFIG
+    /bin/cat "$ENGINE_REPORT"
+    exit "$core_status"
+  fi
   if [[ "$FACTORY_PROBE" -eq 1 ]]; then
     if [[ "$ACTIVITY_PROBE" -eq 1 ]]; then
       ENGINE_MODE="--activity-probe"
@@ -158,18 +740,13 @@ if [[ "$ENGINE_PROBE" -eq 1 ]]; then
     else
       ENGINE_MODE="--call-browsing-factory"
     fi
-    /usr/bin/sandbox-exec -f "$PROFILE" "$ENGINE_HOST" "$ENGINE_MODE" >"$ENGINE_REPORT" 2>&1 &
+    start_runner /usr/bin/sandbox-exec -f "$PROFILE" "$ENGINE_HOST" "$ENGINE_MODE" >"$ENGINE_REPORT" 2>&1
   else
-    /usr/bin/sandbox-exec -f "$PROFILE" "$ENGINE_HOST" >"$ENGINE_REPORT" 2>&1 &
+    start_runner /usr/bin/sandbox-exec -f "$PROFILE" "$ENGINE_HOST" >"$ENGINE_REPORT" 2>&1
   fi
-  RUNNER=$!
-  (/usr/bin/perl -e 'sleep $ARGV[0]; kill "TERM", $ARGV[1]' 60 "$RUNNER") &
-  WATCHDOG=$!
-  wait "$RUNNER"
-  ENGINE_STATUS=$?
-  RUNNER=""
-  cancel_watchdog
-  set -e
+  start_watchdog 60 0.5
+  wait_runner
+  ENGINE_STATUS="$RUNNER_STATUS"
   if [[ "$ENGINE_STATUS" -ne 0 ]]; then
     /bin/cat "$ENGINE_REPORT" >&2
     echo "isolated engine dlopen probe exited with status $ENGINE_STATUS" >&2

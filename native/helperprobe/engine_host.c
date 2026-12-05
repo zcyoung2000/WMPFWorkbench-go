@@ -1,4 +1,6 @@
 #include "activity_probe.h"
+#include "core_control.h"
+#include "observer_probe.h"
 #include <dlfcn.h>
 #include "memory_probe.h"
 #include <inttypes.h>
@@ -21,6 +23,7 @@ static const uintptr_t kPrimaryAddressPointRva = (uintptr_t)0xb4aedf8;
 static const uintptr_t kSecondaryAddressPointRva = (uintptr_t)0xb4aeef0;
 static const uintptr_t kQueryInterfaceRva = (uintptr_t)0x974b1d0;
 static const uintptr_t kQueryInterfaceNullOutRva = (uintptr_t)0x974b354;
+static const uintptr_t kInitializeBrowsingCoreRva = (uintptr_t)0x974bcd8;
 static const uintptr_t kAddressPointSpan = (uintptr_t)0xf8;
 
 static const unsigned char kGetAppletPublicLibVersionBytes[] =
@@ -34,6 +37,11 @@ static const unsigned char kQueryInterfaceNullOutBytes[] =
 
 typedef uint32_t (*version_function_t)(void);
 typedef int32_t (*query_interface_function_t)(void *, const char *, void *);
+typedef uint32_t (*initialize_core_function_t)(void *, const char *, const char *, const void *);
+static const unsigned char kInitializeCoreEntryBytes[] = {
+    0xff, 0x83, 0x06, 0xd1, 0xfa, 0x67, 0x15, 0xa9,
+    0xf8, 0x5f, 0x16, 0xa9, 0xf6, 0x57, 0x17, 0xa9,
+};
 
 static void report_fatal_signal(int signal_number) {
     static const char message[] = "factory_signal=abnormal termination\n";
@@ -209,15 +217,44 @@ static int run_activity_probe(void *root, void *factory_symbol,
     wmpf_print_activity_snapshot(&last_snapshot);
     printf("activity_probe_result=unobserved; reason=timeout_or_incomplete; attempts=%" PRIu64
            "; timeout_ms=5000; no_lifecycle_conclusion=1\n", attempt);
-    return 0;
+    return 2;
+}
+
+static int observe_core_once(void *receiver, uintptr_t entry,
+                              const Dl_info *image) {
+    const char *config = getenv("WMPF_PROBE_CORE_CONFIG");
+    if (config == NULL || strlen(config) > 4095 ||
+        !read_code_fingerprint((void *)entry, image, kInitializeBrowsingCoreRva,
+                               kInitializeCoreEntryBytes, sizeof(kInitializeCoreEntryBytes))) {
+        fputs("core_not_attempted=1; entry fingerprint or owned configuration failed\n", stderr);
+        return 15;
+    }
+    /* Research contract: public service slot 5, x0=this, x1=JSON bytes,
+     * x2=runtime parent bytes, x3=stable own observer. No internal/TLS entry. */
+    static const char runtime_parent[] = "/Applications/WeChat.app/Contents/MacOS";
+    union { uintptr_t address; initialize_core_function_t call; } core = {.address = entry};
+    puts("preflight_passed; reject_only=1; target_call_count_max=1");
+    fflush(stdout);
+    if (!wmpf_core_observation_begin()) {
+        fputs("core_not_attempted=1; parent deadline handshake failed\n", stderr);
+        return 16;
+    }
+    const uint32_t raw = core.call(receiver, config, runtime_parent, &wmpf_observer_receiver);
+    printf("core_wrapper_return_raw32=%" PRIu32 " signed32=%" PRId32
+           " monotonic_ns=%" PRIu64 "; submission_only=1\n",
+           raw, (int32_t)raw, wmpf_core_monotonic_ns());
+    fflush(stdout);
+    wmpf_core_observation_wait();
 }
 
 int main(int argc, char **argv) {
     int call_factory = 0;
     int contract_probe = 0;
     int activity_probe = 0;
+    int core_observe = 0;
+    (void)setvbuf(stdout, NULL, _IONBF, 0);
     if (argc > 2 || (argc == 2 && argv[1][0] != '-')) {
-        fprintf(stderr, "usage: engine-host [--call-browsing-factory|--contract-probe|--activity-probe]\n");
+        fprintf(stderr, "usage: engine-host [--call-browsing-factory|--contract-probe|--activity-probe|--core-observe]\n");
         return 2;
     }
     if (argc == 2) {
@@ -230,8 +267,10 @@ int main(int argc, char **argv) {
             call_factory = 1;
             contract_probe = 1;
             activity_probe = 1;
+        } else if (strcmp(argv[1], "--core-observe") == 0) {
+            call_factory = contract_probe = activity_probe = core_observe = 1;
         } else {
-            fprintf(stderr, "usage: engine-host [--call-browsing-factory|--contract-probe|--activity-probe]\n");
+            fprintf(stderr, "usage: engine-host [--call-browsing-factory|--contract-probe|--activity-probe|--core-observe]\n");
             return 2;
         }
     }
@@ -431,8 +470,13 @@ int main(int argc, char **argv) {
     }
 
     puts("factory address-point metadata verified; no unknown object method invoked");
-    if (activity_probe && run_activity_probe(result, factory_symbol, &factory_image) != 0) {
-        return 14;
+    if (activity_probe) {
+        int activity_status = run_activity_probe(result, factory_symbol, &factory_image);
+        if (activity_status == 1 || (core_observe && activity_status != 0)) {
+            fputs("core_not_attempted=1; activity preflight incomplete\n", stderr);
+            return 14;
+        }
     }
+    if (core_observe) return observe_core_once(result, primary_methods[5], &factory_image);
     return 0;
 }

@@ -1,7 +1,71 @@
 (version 1)
 (deny default)
-(allow process-exec (literal "@HOST@") (literal "@ENGINE_HOST@"))
-(allow file-read* (subpath "/"))
-(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/folders") (subpath "/private/tmp"))
+
+; Only this run's own executables may be started inside the profile.
+(allow process-exec (literal "@HOST@") (literal "@ENGINE_HOST@") (literal "@OBSERVER_FIXTURE@") (literal "@CORE_FIXTURE@") (literal "@REAPER@"))
+
+; Dyld needs to inspect the root directory itself while resolving the system cache.
+; This grants only `/` directory data, not recursive access to descendants.
+(allow file-read-metadata (literal "/"))
+(allow file-read-data (literal "/"))
+(allow file-read-metadata (literal "/private"))
+(allow file-read-metadata (literal "/private/var"))
+(allow file-read-metadata (literal "/private/var/tmp"))
+(allow file-read-metadata (subpath "@PARENT@"))
+(allow file-read-metadata (literal "/usr"))
+(allow file-read-metadata (literal "/usr/bin"))
+(allow file-read-metadata (subpath "/usr/lib"))
+(allow file-read-metadata (literal "/System"))
+(allow file-read-metadata (literal "/System/Library"))
+(allow file-read-metadata (literal "/System/Volumes"))
+(allow file-read-metadata (literal "/System/Volumes/Preboot"))
+(allow file-read-metadata (literal "/System/Volumes/Preboot/Cryptexes"))
+(allow file-read-metadata (literal "/System/Volumes/Preboot/Cryptexes/OS"))
+(allow file-read-metadata (literal "/System/Volumes/Preboot/Cryptexes/OS/System"))
+(allow file-read-metadata (literal "/System/Volumes/Preboot/Cryptexes/OS/System/Library"))
+(allow file-read-metadata (subpath "/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld"))
+(allow file-read-metadata (literal "/System/Cryptexes"))
+(allow file-read-metadata (literal "/System/Cryptexes/OS"))
+(allow file-read-metadata (literal "/System/Cryptexes/OS/System"))
+(allow file-read-metadata (literal "/System/Cryptexes/OS/System/Library"))
+(allow file-read-metadata (subpath "/System/Cryptexes/OS/System/Library/dyld"))
+(allow file-read-metadata (subpath "/System/Library/Frameworks"))
+(allow file-read-metadata (literal "/Applications"))
+(allow file-read-metadata (literal "@APP@"))
+(allow file-read-metadata (subpath "@APP@"))
+
+; The helper, fixture dylib, reports and generated profile are the only
+; writable/readable run-owned tree. The sibling canary is deliberately not
+; covered by this rule.
+(allow file-read-data (subpath "@SCRATCH@"))
+(allow file-read-xattr (subpath "@SCRATCH@"))
 (allow file-write* (subpath "@SCRATCH@"))
+(allow file-map-executable (subpath "@SCRATCH@"))
+
+; The engine is loaded only from the version-checked public AppEx bundle and
+; its parent app Frameworks directory. These are exact resolved bundle paths,
+; not an /Applications or user-directory allowlist.
+(allow file-read-data (subpath "@APPEX_RESOURCE_FRAMEWORK@"))
+(allow file-read-data (subpath "@APPEX_FRAMEWORKS@"))
+(allow file-read-data (subpath "@APPEX_LIBRARIES@"))
+(allow file-read-data (subpath "@APP_FRAMEWORKS@"))
+(allow file-read-xattr (subpath "@APPEX_RESOURCE_FRAMEWORK@"))
+(allow file-read-xattr (subpath "@APPEX_FRAMEWORKS@"))
+(allow file-read-xattr (subpath "@APPEX_LIBRARIES@"))
+(allow file-read-xattr (subpath "@APP_FRAMEWORKS@"))
+(allow file-map-executable (subpath "@APPEX_RESOURCE_FRAMEWORK@"))
+(allow file-map-executable (subpath "@APPEX_FRAMEWORKS@"))
+(allow file-map-executable (subpath "@APPEX_LIBRARIES@"))
+(allow file-map-executable (subpath "@APP_FRAMEWORKS@"))
+
+; File/data and executable-map permissions are emitted as exact framework or
+; dylib entries from otool -L for the self-built helpers and pinned engine.
+; The shared-cache shard rules are separately enumerated as literal files.
+@SYSTEM_DEPENDENCY_ALLOWLIST@
+@DYLD_CACHE_ALLOWLIST@
+
+(allow file-read-data (literal "/usr/lib/dyld"))
+(allow file-map-executable (literal "/usr/lib/dyld"))
+(allow file-read-data (literal "/dev/null"))
+
 (deny network*)

@@ -42,7 +42,7 @@
 
 ## macOS 原生预览版
 
-macOS 有独立的 Darwin 原生构建链与简化界面，不经过虚拟机、Wine 或远程 Windows。其运行能力与 Windows 独立 WMPF 宿主不同：本机环境发现、手动打开微信、显式 loopback 调试连接、经配置的获权 HTTPS 页面交接、沙箱内的本机引擎最小工厂/活性探针（按固定版本核对双 vtable、版本 leaf、`QueryInterface` 空输出拒绝分支，并在不调用 Core/QI 成功路径/handler/TLS 的前提下观察 factory 对象图的 task/mojo 线程与 runner 绑定标记；尚未创建/运行小程序）和用户明确提供的 wxapkg 副本解析/解密/安全解包已实现；真实 OpenSDK 授权与 SDK 返回、真实 Mac 调试端点、独立小程序宿主、目标首屏和 JS/XML 源码反编译仍未验收。详见 [macOS 原生版说明](docs/macos.md)。
+macOS 有独立的 Darwin 原生构建链与简化界面，不经过虚拟机、Wine 或远程 Windows。本机环境发现、手动打开微信、显式 loopback 调试连接、配置获权 HTTPS 页面交接及显式 wxapkg 副本处理已实现。隔离引擎探针现已通过 loader/factory/最小接口和线程活性检查，并完成一次公开 Core 初始化入口的真实有界调用；该 helper 在页大小检查路径触发 SIGTRAP，已回收，尚未运行小程序。真实 OpenSDK 授权与 SDK 返回、真实 Mac 调试端点、可用独立宿主、目标身份和首屏仍未验收。详见 [macOS 原生版说明](docs/macos.md) 与 [Core 观测记录](native/helperprobe/core-observation.md)。
 
 
 ```bash

@@ -9,16 +9,25 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
+#include <spawn.h>
 #include <unistd.h>
+
+extern char **environ;
 
 __attribute__((constructor)) static void probe_constructor(void) {
     const char *marker = getenv("WMPF_PROBE_MARKER");
     const char *outside = getenv("WMPF_PROBE_FORBIDDEN");
     const char *report = getenv("WMPF_PROBE_REPORT");
+    const char *read_canary = getenv("WMPF_PROBE_READ_CANARY");
     const char *home = getenv("HOME");
     int outside_errno = 0;
+    int read_canary_errno = 0;
+    int read_canary_success = 0;
     int network_errno = 0;
     int home_errno = 0;
+    int exec_errno = 0;
+    int fork_errno = 0;
     int fd;
 
     if (marker != NULL) {
@@ -34,6 +43,17 @@ __attribute__((constructor)) static void probe_constructor(void) {
             close(fd);
         } else {
             outside_errno = errno;
+        }
+    }
+
+    if (read_canary != NULL) {
+        char byte = 0;
+        fd = open(read_canary, O_RDONLY);
+        if (fd >= 0) {
+            read_canary_success = read(fd, &byte, 1) == 1;
+            close(fd);
+        } else {
+            read_canary_errno = errno;
         }
     }
 
@@ -61,10 +81,31 @@ __attribute__((constructor)) static void probe_constructor(void) {
         close(fd);
     }
 
+    /* Both targets are self-contained system/no-data actions. They must be
+     * denied by the same policy that will confine the engine. */
+    pid_t spawned = -1;
+    char *const spawn_argv[] = {"/usr/bin/true", NULL};
+    exec_errno = posix_spawn(&spawned, spawn_argv[0], NULL, NULL, spawn_argv, environ);
+    if (exec_errno == 0) {
+        (void)waitpid(spawned, NULL, 0);
+    }
+    pid_t child = fork();
+    if (child == 0) {
+        _exit(0);
+    } else if (child < 0) {
+        fork_errno = errno;
+    } else {
+        (void)waitpid(child, NULL, 0);
+    }
+
     if (report != NULL) {
         fd = open(report, O_WRONLY | O_CREAT | O_TRUNC, 0600);
         if (fd >= 0) {
-            dprintf(fd, "outside_errno=%d\nnetwork_errno=%d\nhome_errno=%d\n", outside_errno, network_errno, home_errno);
+            dprintf(fd, "outside_errno=%d\nread_canary_success=%d\n"
+                     "read_canary_errno=%d\nnetwork_errno=%d\nhome_errno=%d\n"
+                     "unknown_exec_errno=%d\nfork_errno=%d\n",
+                outside_errno, read_canary_success, read_canary_errno,
+                network_errno, home_errno, exec_errno, fork_errno);
             close(fd);
         }
     }

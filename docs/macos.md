@@ -44,7 +44,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
 | 手动小程序启动 | 外部操作 | 在微信里由用户自己打开有权测试的目标；工作台不把“请求打开”冒充“窗口/首屏 ready” |
 | DevTools/LanDebug 连接 | 有条件 | 连接用户显式输入的 `127.0.0.1` / `[::1]` HTTP(S) 或 WebSocket endpoint；不扫描端口，只管理工作台建立的 CDP socket。真实 Mac 微信调试端点未验收 |
 | PC OpenSDK 网页交接 | 有条件：HTTPS 页面适配器 | 用户点击后，工作台请求 macOS 默认浏览器打开配置的 HTTPS 页面；仓库提供需由网站方部署的 helper，页面等待官方 SDK ready、先清除 fragment、再向同源业务后端取一次性 ticket 并调用 SDK。本机未配置或实测网站权限、ticket 服务、SDK 返回或目标首屏；请求打开页面不代表浏览器、SDK 或小程序已成功 |
-| 独立 WMPF 宿主 | ABI / factory 活性探针阶段 | 对版本/签名核验的本机公开 AppEx 载荷做受限 `dlopen`，在隔离 helper 内调用一次经 arm64 静态核对的无参 `GetBrowsingService`；按固定版本验证双 vtable address point（主 `0xb4aedf8`、次 `0xb4aeef0`，间隔 `0xf8`）、主表前 8 项、`QueryInterface` 首项、两个版本 leaf（1667/26333）及 `x2=NULL` 拒绝路径（32 位 -1）。新增 `--engine-activity-probe` 在完成上述最小查询后，最多 5 秒以受控 `mach_vm_read_overwrite` 快照观察 factory 对象图的 task/mojo 线程 ID、有限 delegate/manager/controller 链、runner 一致性、绑定标记、句柄首字段和尾部对象指针；当前公开版本一次运行在约 15 ms 观察到全部标记。快照非原子且仅为 probe-only 活性证据，不是服务 ready、登录/IPC、会话、Core、目标启动或首屏验收；未知槽、成功 QI、初始化、handler、TLS 写入和析构未调用 | |
+| 独立 WMPF 宿主 | 有界 Core 失败观测阶段（probe_only） | 限制沙箱内的真实 loader、factory、版本 leaf、QI 空输出拒绝与 activity 检查已通过；新增稳定自有六槽 observer 和先计时后调用的父进程握手，实际公开 `InitilizeBrowsingCore` 调用一次后主线程 SIGTRAP（engine RVA `0x1b94f24`），无 wrapper 返回记录，已回收 helper。具体证据和剩余契约见 [Core 观测记录](../native/helperprobe/core-observation.md)；首屏、身份、登录、业务 ready 均未通过 |
 | 登录、在线搜索/导出 | macOS 工具不暴露 | 沿用 Windows Rust sidecar/登录身份链尚无本机验收；不会后台启动 PE sidecar |
 | 离线 wxapkg 解密 / 解包 | 有限可用 | 仅对用户显式选择的副本操作。明文包可直接检查/解包；V1MMWX 包需输入 AppID 后在私有临时文件解密。解包只写原始成员文件，不等于源码反编译或项目恢复 |
 | MCP | 可用（loopback） | HTTP MCP 仅允许 `127.0.0.1` 监听（GUI 和显式 CLI 都拒绝非 loopback）；GUI 自动启动也不会启用局域网监听。Darwin catalog 暴露使用已保存配置的 `launch_published_mac` 网页交接工具，以及本机可用的离线搜索、状态、CDP 与显式 wxapkg 副本工具；Windows 独立 `launch` 不在 macOS 开放 |
@@ -87,7 +87,7 @@ REA 原有两页 Evidence（`ev_9c73ea81d2e1275b3711bc9bbfc5f7239b0a7e85f00d4bc5
 
 `_FlueMain` 的起始指令消费 `x0` / `x1` 并进入内部初始化，但其外部参数、回调、资源所有权与生命周期契约尚未核实，因此不猜签名、不调用。仓库的 `hostcpp/main.cpp` 依赖 Windows host DLL、Windows TLS 和子进程环境；不能把这些平台特定前置条件直接当作 Darwin ABI。
 
-动态探针先用自建 C dylib 验证沙箱：自有 fixture ABI `int(int,int)` 返回 42；探针拒绝空/零长度输入、地址溢出、源/目标未对齐、超出 16 项上限、不可读源、只读输出缓冲区以及源或目标跨 Mach VM region。fixture 构造器可写自己的临时目录，但尝试写同级目录、打开 `HOME`、创建 loopback 网络 socket 都被拒绝。逐次实际生效的 Seatbelt 规则由 [worker.sb.template](../native/helperprobe/worker.sb.template) 参数化生成：只准执行本轮自己编译的两个 helper，可读系统与公开 app 文件但拒绝 `/Users`、`/Volumes`、`/private/var/folders`、`/private/tmp`，只可写随机私有 worker scratch，且 `(deny default)` + `(deny network*)`；模板和脚本保存在仓库，临时规则、报告和 worker 进程在退出时清理。然后对指定 Resources 载荷执行 `dlopen(RTLD_LAZY|RTLD_LOCAL)`、查询导出并按上述版本契约验证。`dlopen` 与工厂都会动态执行代码，沙箱只限制可观察的 OS 能力，不能证明初始化副作用穷尽。没有加载/附加正在运行的微信进程，没有复制或签名闭源文件，也没有在 app 目录写入。返回非空、版本 leaf 数值或 `QueryInterface` 的空输出拒绝均不证明服务 ready、登录/IPC、目标启动或业务首屏；沙箱拒绝的依赖可能让更深层路径失效。不要从符号名猜测其他虚表签名。
+动态探针现采用窄内容读取 allowlist，而非全盘可读规则：仅自有 worker、指定公开引擎/依赖目录、枚举的系统 framework/dylib 和 dyld cache 分片；根目录仅 literal 目录读取，只有自有 worker 可写。同一实际 profile 的自建构造器验证外读 canary、HOME、外写、网络、未知 exec 和 fork 均拒绝，HOME 环境不变。自有 arm64 六槽 observer 采用预分配有界记录、精确返回位宽并总是拒绝业务事件；exact Core 父进程分支以 returned/blocked/fault/early-exit 夹具验证绝对五秒窗口、固定 500 ms 升级 KILL 和 wait/reap。首次真实 Core 入口在前置检查通过后调用一次，以 SIGTRAP 退出；定位到公开引擎 MapFileRegionToMemory 页大小检查附近的 `brk 0`，尚不从常数或寄存器值直接推定具体权限原因。完整方法见 [helper 文档](../native/helperprobe/README.md) 和 [观测记录](../native/helperprobe/core-observation.md)。不调用成功 QI、FlueMain、结果回复、在线析构或 dlclose；拒绝的权限不会自动逐项放开。
 
 CLI/MCP 的 `cdp_connect` 接受同样的 loopback 限制。Mac 上不提供 launch、登录服务、下载、账号操作、`taskkill` 或 Windows 进程树管理。
 
@@ -101,6 +101,6 @@ CLI/MCP 的 `cdp_connect` 接受同样的 loopback 限制。Mac 上不提供 lau
 
 1. 网站应用开通 PC OpenSDK 权限后，验证官方 HTTPS 页面、服务端一次性 ticket、目标原始 ID、进程签名和实际 Mac 客户端行为；通过前不启用自动拉起。
 2. 获得一个合法、可重复的本机 DevTools/LanDebug 测试端点后，用真实 fixture-like target 验收 `Runtime.evaluate`、console、脚本与 Network 各自能力；不把一个能力推及其他能力。
-3. 对独立宿主继续做有界接口契约研究；当前 helper 已在限制沙箱内验证版本 leaf、双 vtable address point、主表前缀、`QueryInterface` 的 `x2=NULL` 拒绝路径，以及 factory 后 task/mojo 线程与 runner 绑定活性标记。类型的完整继承树、成功接口的 ABI/生命周期、handler 事件语义、Core 初始化、会话创建与回收仍未知。下一步优先静态追踪已确认的 host handler、任务派发和资源路径契约；在接口完成闭合前不调用成功 QI、Core、FlueMain、其他候选槽、初始化或析构，不读取第三及后续对象字段。现有静态 Evidence 完整覆盖 185 个初始化入口及 1 个终结入口，数量不是单独的阻断依据。
+3. 独立宿主已越过仅计数初始化器/工厂指针的阶段：一次真实公开 Core 调用在页大小检查路径触发 SIGTRAP，尚未记录 wrapper 返回。先用自有夹具定位具体公开数值查询和沙箱因果，只有精确的页大小只读例外经过同策略回归后才另做一次观测。之后仍需核实业务 ready/error、获接受事件的结果 schema、成功启动所需资源/权限、会话身份和回收契约；不能把失败观测、返回 0 或连接通知当作完整宿主。185 个初始化入口与 1 个终结入口的静态 Evidence 已完整覆盖，数量不是阻断依据。
 4. 分开实现并验收 V1/V2 JS/XML 反编译、分包/插件映射和项目脚手架；当前只完成自建 wxapkg fixture 的校验、解密和原始文件提取。
 5. 在 Intel Mac 单独构建并运行 x86_64 `.app`；签名、公证和正式分发需要用户自己的 Developer ID 团队及权限。

@@ -42,7 +42,7 @@
 
 ## macOS 原生预览版
 
-macOS 有独立的 Darwin 原生构建链与简化界面，不经过虚拟机、Wine 或远程 Windows。本机环境发现、手动打开微信、显式 loopback 调试连接、配置获权 HTTPS 页面交接及显式 wxapkg 副本处理已实现。隔离引擎探针现已通过 loader/factory/最小接口和线程活性检查，并完成一次公开 Core 初始化入口的真实有界调用；该 helper 在页大小检查路径触发 SIGTRAP，已回收，尚未运行小程序。真实 OpenSDK 授权与 SDK 返回、真实 Mac 调试端点、可用独立宿主、目标身份和首屏仍未验收。详见 [macOS 原生版说明](docs/macos.md) 与 [Core 观测记录](native/helperprobe/core-observation.md)。
+macOS 有独立的 Darwin 原生构建链与简化界面，不经过虚拟机、Wine 或远程 Windows。本机环境发现、手动打开微信、显式 loopback 调试连接、配置获权 HTTPS 页面交接及显式 wxapkg 副本处理已实现。隔离引擎探针现已通过 loader/factory/最小接口和线程活性检查，并完成两次公开 Core 入口的受限观测：首轮页大小检查 SIGTRAP；仅精确允许公开页大小兼容查询并通过自有夹具后，第二轮包装器返回 0，随后异步 task_thread 在另一地址 SIGTRAP。helper 均已回收，仍未运行小程序。真实 OpenSDK 授权与 SDK 返回、真实 Mac 调试端点、可用独立宿主、目标身份和首屏仍未验收。详见 [macOS 原生版说明](docs/macos.md) 与 [Core 观测记录](native/helperprobe/core-observation.md)。
 
 
 ```bash
@@ -345,7 +345,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\build-release.ps1
 - `f27` 启动信封由应用宝服务端签发，本项目不含也无法生成服务端密钥；直启流程仍需应用宝服务端签发。
 - WMPF Runtime 版本与文件 SHA 精确绑定，其他版本不能替代；请从专用运行库仓库获取匹配版本。
 - 部分小程序的 worker、插件与媒体能力以实际兼容情况为准；还原产物是运行时结果，不等同官方工程。
-- Windows 独立宿主仅支持 Windows x64。macOS 原生预览版支持 arm64 本机构建；不支持虚拟机、Wine 或远程 Windows 转接。macOS 不复用 Windows runtime/host/worker：目前可交接到获权 HTTPS PC OpenSDK 页面；沙箱探针已观察到公开引擎 factory 返回非空对象，并按固定版本核对双 vtable address point、主表前 8 项、`QueryInterface` 首项、两个版本 leaf 和 `x2=NULL` 拒绝返回 32 位 `-1`；活性模式另在不调用 Core/QI 成功路径/handler/TLS 的前提下观察到 task/mojo 线程 ID、runner 一致性、绑定字节、句柄首字段和尾部对象标记。这些是受限 ABI/对象图证据，不等于服务 ready、真实 SDK 调用、小程序自动启动后首屏、真实调试入口或独立小程序宿主；未知成功接口、初始化、析构和生命周期仍未调用/恢复。
+- Windows 独立宿主仅支持 Windows x64。macOS 原生预览版支持 arm64 本机构建；不支持虚拟机、Wine 或远程 Windows 转接。macOS 不复用 Windows runtime/host/worker：目前可交接到获权 HTTPS PC OpenSDK 页面；沙箱探针已观察到公开引擎 factory 返回非空对象，并按固定版本核对双 vtable address point、主表前 8 项、`QueryInterface` 首项、两个版本 leaf 和 `x2=NULL` 拒绝返回 32 位 `-1`；活性模式另在不调用 Core/QI 成功路径/handler/TLS 的前提下观察到 task/mojo 线程 ID、runner 一致性、绑定字节、句柄首字段和尾部对象标记。另已完成两次进程全程保活、只记录并拒绝事件的公开 Core 观测：精确页大小例外后第二次包装器返回 0，随后异步 task_thread SIGTRAP 并回收。这些是受限 ABI/对象图/提交证据，不等于服务 ready、真实 SDK 调用、小程序自动启动后首屏、真实调试入口或独立小程序宿主；成功 QI、FlueMain、内部入口、结果回复及在线析构仍未调用，完整成功与停机生命周期仍待恢复。
 
 ---
 

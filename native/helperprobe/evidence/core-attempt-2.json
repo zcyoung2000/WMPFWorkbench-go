@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "scope": "probe_only; one reject-only public Core call per attempt",
+  "attempt": 2,
+  "implementation_commit": "4920f5fe1790f339bc54407f338dbc3ef09ccc0c",
+  "capture_time": "2026-12-05T13:44:32.1781+08:00",
+  "core_attempted": true,
+  "core_calls": 1,
+  "engine": {
+    "wechat_version": "4.2.1",
+    "appex_version": "2.5.9.26333",
+    "build": "9.26333",
+    "sha256": "c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736",
+    "arm64_uuid": "4C4C448E-5555-3144-A1BD-FA2EB09CE762",
+    "entry_slot": 5,
+    "entry_rva": "0x974bcd8",
+    "entry_readonly_table_fingerprint_and_image_checks": true
+  },
+  "permission_delta_from_attempt_1": {
+    "operation": "sysctl-read",
+    "exact_name": "hw.pagesize_compat",
+    "mib": [
+      6,
+      7
+    ],
+    "value": 16384,
+    "all_other_permissions_unchanged": true,
+    "denied_controls": [
+      "hw.ncpu",
+      "hw.pagesize"
+    ],
+    "sysctl_write_allowed": false
+  },
+  "preflight": {
+    "loader": true,
+    "factory_nonnull": true,
+    "version_leaves": [
+      1667,
+      26333
+    ],
+    "qi_null_out_signed32": -1,
+    "activity": {
+      "attempt": 2,
+      "elapsed_ms": 10,
+      "helper_main_thread_id": 106108095,
+      "task_thread_id": 106108193,
+      "mojo_thread_id": 106108194,
+      "role_distinct": true,
+      "controller_bound_u8": 1,
+      "root_controller_runner_match": true,
+      "handle_runner_match": true
+    }
+  },
+  "supervisor": {
+    "pid": 14396,
+    "pgid": 14396,
+    "child_pid": 14400,
+    "child_pgid": 14400,
+    "begin_armed_monotonic_ms": 2149209737,
+    "child_begin_monotonic_ns": 2149209737420000,
+    "loader_deadline_ms": 60000,
+    "core_deadline_ms": 5000,
+    "term_grace_ms": 500,
+    "returned_fixture_hard_kill_elapsed_ms": 5519,
+    "blocked_fixture_hard_kill_elapsed_ms": 5513,
+    "signal_and_cleanup_fixture_reaped": true,
+    "target_reaped": true,
+    "terminated_before_deadline": true
+  },
+  "wrapper": {
+    "raw_u32": 0,
+    "signed32": 0,
+    "return_monotonic_ns": 2149209739754000,
+    "meaning": "submission_only"
+  },
+  "outcome": {
+    "exit_signal": 5,
+    "exception": "EXC_BREAKPOINT / SIGTRAP",
+    "faulting_thread_index": 3,
+    "faulting_thread_id": 106108193,
+    "faulting_thread_name": "task_thread",
+    "engine_pc_rva": "0x6433c28",
+    "engine_stack_rvas": [
+      "0x6433c28",
+      "0x23c9b0c",
+      "0x64656b8",
+      "0x64656d0",
+      "0x2bb7580",
+      "0x2bb71c4",
+      "0x2444acc",
+      "0x9757d70",
+      "0x974b8e0",
+      "0x974d4c4",
+      "0x2ff95c",
+      "0x4a51a0",
+      "0x1bacfc0",
+      "0x1e15a74",
+      "0x1e8ba5c",
+      "0x1e8b7d8",
+      "0x15dc6d8"
+    ],
+    "main_thread": "own wmpf_core_observation_wait / pause after wrapper returned",
+    "callback_records_exported": false,
+    "callback_absence_proven": false,
+    "ready": false,
+    "underlying_fatal_condition": "unresolved; no OS operation or denial attributed from the trap alone"
+  },
+  "boundary_fixture": {
+    "old_profile_sibling_canary_read": true,
+    "new_profile_sibling_canary_read": false,
+    "denied": [
+      "HOME directory open",
+      "outside write",
+      "loopback UDP socket",
+      "unlisted exec",
+      "fork"
+    ],
+    "observer_abi_passed": true,
+    "core_supervisor_cases": [
+      "returned",
+      "blocked",
+      "fault",
+      "early-exit",
+      "interrupted",
+      "cleanup"
+    ],
+    "coverage": "selected self-owned operations only; not exhaustive"
+  },
+  "sources": {
+    "engine_log_sha256": "36ab6e52d46e09a75d6b73299dca9e50bf36240293fedcd53b1ee13156690fc2",
+    "generated_profile_sha256": "063e4f6660549001fe690c2a31b9b6b2854f398d544765284c1122dd8ff66892",
+    "ips_sha256": "d9484897b3ce58955e4dd21e6a913d176de213b6b59fe716a1577cbd30f6a2c7",
+    "ips_evidence": "ev_3b47b2e43e470c93a2251cb26e95e1b099bc02649b09286de2884c593148be85",
+    "ips_coverage": {
+      "status": "complete",
+      "reason": null,
+      "threads": 9,
+      "frames": 66,
+      "images": 14,
+      "registers": 324,
+      "type_mismatches": []
+    },
+    "static_evidence": [
+      "ev_85d8773a535a9752fd1ed83804770d4baaafa7e30362a15d0796ee8913ef1aa7",
+      "ev_bc060e0eeb1f5f17b8ef39eac368b9c63129e8104817cf692d7a66a0bc4e29f2",
+      "ev_97cde2e95c8e7dd106aab0cbf2bca351271052201460b8db2152365d32d9a3db"
+    ],
+    "join_limit": "REA join budget max 256MiB excludes the 411232816-byte Universal file; report image UUID/architecture match retained exact-image identity; no REA Mach-O join claimed"
+  },
+  "limits": [
+    "no third target attempt",
+    "no successful QI, FlueMain, internal entry, result API or online destructor/dlclose",
+    "no ready/first-screen claim",
+    "in-process callback recorder is not exported before an early fatal signal",
+    "full private diagnostic report and proprietary instruction listings not committed"
+  ]
+}

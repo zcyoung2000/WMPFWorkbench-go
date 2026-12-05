@@ -34,7 +34,7 @@ bash native/helperprobe/run-macos-fixture.sh --engine-core-observe
 
 唯一新增的 sysctl 读取权限是精确的 `hw.pagesize_compat`，即旧式 `{CTL_HW, HW_PAGESIZE} = {6,7}`。自有夹具经实际 Core 监督/握手分支验证：删除该规则时 `sysconf(_SC_PAGESIZE)`、MIB、兼容名称均 `EPERM`；添加后均为 `16384`，等于无沙箱自有夹具参考值。现代 `hw.pagesize` 是不同节点，仅允许它不能修复旧式调用；最终策略仍拒绝它及 `hw.ncpu`，没有 hw/kern 前缀、任意 sysctl-read 或写权限。详情见 [页大小因果对照](core-observation.md#页大小因果对照)。
 
-observer 使用六个自有 arm64 trampoline，保留帧/链接寄存器和 16 字节栈对齐，不用 x18。槽 0 精确返回 `w0=0xffffffff`（x0 零扩展），槽 1/2 返回 x0=0；槽 3/4 记录连接/断开通知；槽 5 有界复制事件并总是 `w0=0` 拒绝。最多 64 条记录、名字 256 字节、payload 4096 字节；原始计数、已复制计数、截断和读取错误分别记录。过长 C 名称的长度只是已观察下界，不扫描无界字符串。回调只使用预分配存储与原子发布，不向日志管道写入，不解析业务 payload，不保留引擎借用指针。输出不披露 payload 字节。
+observer 使用六个自有 arm64 trampoline，保留帧/链接寄存器和 16 字节栈对齐，不用 x18。槽 0 精确返回 `w0=0xffffffff`（x0 零扩展），槽 1/2 返回 x0=0；槽 3/4 记录连接/断开通知；槽 5 有界复制事件并总是 `w0=0` 拒绝。最多 64 条记录、名字 256 字节、payload 4096 字节；原始计数、已复制计数、截断和读取错误分别记录。过长 C 名称的长度只是已观察下界，不扫描无界字符串。回调只使用预分配存储与原子发布，不向日志管道写入，不解析业务 payload，不保留引擎借用指针。输出不披露 payload 字节。记录在进程内，提前 fatal 时可能来不及导出，不能用缺失日志证明回调从未发生。
 
 `core_supervisor.c` 在 Seatbelt 外监督自己 spawn 的子进程组。父进程先收到 begin，通过独立 ACK 管道确认已启动绝对五秒计时，子进程才调用 Core。五秒后 TERM，只给固定 500 ms 打印有界快照，再 KILL 整个自有组并 wait/reap；事件或 wrapper 返回均不续期。加载/前置阶段另有 60 秒上限。进程在发完组信号前不被 reap（waitid WNOWAIT），因此 PID 不会被其他进程复用。相同父进程/沙箱/管道及外层 shell 启动分支已用自有 fixture 验证 wrapper 返回、wrapper 阻塞、SIGABRT、begin 前退出、监督者中断和 shell cleanup；返回与阻塞案例实际 KILL 在 begin 后 5–6 秒之间。日志列出父/子 PID、PGID 并断言监督者不在被杀组内，每例回收后按所持 PID 验证无残留。外层 shell 对自有 Core 监督者另有 70 秒 watchdog，信号/EXIT cleanup 通知并回收它；精确的子进程截止仍由 C 父进程执行。旧监督器的正常、信号、忽略 TERM 和 cleanup 另有回归夹具，身份获取失败不再无界 wait，watchdog 异常退出或逾期由 shell 兜底升级。
 
@@ -42,4 +42,4 @@ observer 使用六个自有 arm64 trampoline，保留帧/链接寄存器和 16 �
 
 ## 真实结果
 
-首次 Core 调用已发生，结果是 SIGTRAP，尚无可用独立宿主。阶段、精确地址、崩溃摘要和未知原因见 [Core 观测记录](core-observation.md)。loader、非空 factory、版本数值、活性、Core 提交返回或连接通知均不等于登录、业务 ready、小程序运行或首屏。
+已完成两次受限 Core 观测，尚无可用独立宿主。首轮在主线程页大小检查触发 SIGTRAP；自有因果夹具确认唯一 `hw.pagesize_compat` 只读例外后，第二轮公开包装器返回 0，随后 task_thread 在另一 RVA `0x6433c28` 触发 SIGTRAP，父进程已回收。第二轮未导出提前故障前的 callback 快照，不能断言回调未发生。阶段、精确地址、崩溃摘要和限制见 [Core 观测记录](core-observation.md)。loader、非空 factory、版本数值、活性、Core 提交返回或连接通知均不等于登录、业务 ready、小程序运行或首屏。

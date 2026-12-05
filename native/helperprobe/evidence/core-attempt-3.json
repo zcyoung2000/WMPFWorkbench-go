@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "scope": "probe_only; sole separately authorized third Core observation, scalar capture only",
+  "date": "2026-12-05",
+  "base_commit": "c5ab48570f29db09f223cf70a9793a6ab902a9ff",
+  "attempt": 3,
+  "real_core_calls_this_task": 1,
+  "real_core_calls_total": 3,
+  "fourth_core_call_authorized": false,
+  "fourth_core_call_attempted": false,
+  "engine": {
+    "wechat_version": "4.2.1",
+    "appex_version": "2.5.9.26333",
+    "appex_build": "9.26333",
+    "sha256": "c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736",
+    "arm64_uuid": "4C4C448E-5555-3144-A1BD-FA2EB09CE762",
+    "arm64_slice_container_offset": 215711744,
+    "signature_verified_strict": true,
+    "signing_identifier": "com.tencent.flue.framework",
+    "team_id": "5A4RE8SF68"
+  },
+  "capture_contract": {
+    "image": "owned helper startup-linked libwmpf_bootstrap_capture.dylib",
+    "official_process_started_attached_injected_or_resigned": false,
+    "dyld_environment_injection": false,
+    "engine_instruction_patch": false,
+    "function": "bootstrap_check_in",
+    "call_rva": "0x2bb73a8",
+    "return_site_rva": "0x2bb73ac",
+    "return_site_fingerprint_checked_at_runtime": true,
+    "arguments_forwarded_unchanged": true,
+    "original_system_call_count_per_forward": 1,
+    "errno_after_system_call_restored": true,
+    "service_name_read_or_replaced": false,
+    "sampling": "first exact-site low32 only; lock-free CAS, fixed shared journal, release publication",
+    "journal_version": 2,
+    "journal_bytes": 283224,
+    "journal_transport": "parent-created, immediately unlinked MAP_SHARED scratch file; inherited FD 102"
+  },
+  "preflight": {
+    "loader_factory_versions_qi_null_out_activity": "passed",
+    "public_core_slot": 5,
+    "core_entry_rva": "0x974bcd8",
+    "config": "wmpf_root_dir points only to fresh owned scratch/core-state",
+    "observer": "stable six-slot owned receiver; rejects all business events",
+    "sandbox_template_sha256": "7a71bcab77f366097d78e545fde706c6344758cb06b8cb6df05c5e76b62904b1",
+    "sandbox_policy_delta_from_attempt2": "none",
+    "home_environment_changed": false,
+    "absolute_deadline_ms": 5000,
+    "fixed_term_kill_grace_ms": 500,
+    "parent_stops_on_published_engine_scalar": true
+  },
+  "result": {
+    "core_attempted": true,
+    "parent_deadline_armed_monotonic_ms": 2156974769,
+    "core_begin_monotonic_ns": 2156974769851000,
+    "wrapper_raw32": 0,
+    "wrapper_return_monotonic_ns": 2156974772900000,
+    "wrapper_return_elapsed_ms": 3.049,
+    "bootstrap_sample": {
+      "status": "published",
+      "source": "engine_return_site",
+      "caller_rva": "0x2bb73ac",
+      "raw32": 1100,
+      "signed32": 1100,
+      "symbol": "BOOTSTRAP_NOT_PRIVILEGED",
+      "monotonic_ns": 2156974774562000,
+      "elapsed_from_core_begin_ms": 4.711
+    },
+    "target_exit_signal": 5,
+    "exit_class": "SIGTRAP before deadline; child exited before parent capture-stop poll",
+    "parent_reaped": true,
+    "supervisor_pgid_differs_from_child_pgid": true,
+    "owned_supervisor_pid": 50674,
+    "owned_child_pid": 50678,
+    "owned_pids_absent_after_reap": true,
+    "observer_records": {
+      "reserved": 0,
+      "published": 0,
+      "overflow": 0
+    },
+    "observer_coverage": "no published callbacks in this attempt; no historical or total-absence claim",
+    "shell_status": 0,
+    "shell_status_meaning": "observation completed, not Core ready",
+    "new_crash_pc_or_thread_parsed": false,
+    "ready": false,
+    "first_screen_verified": false
+  },
+  "owned_fixture_evidence": {
+    "engine_loaded": false,
+    "command": "bash native/helperprobe/run-macos-fixture.sh --core-fixture-only",
+    "caller_loading": "separate owned dylib via dlopen(RTLD_LAZY|RTLD_LOCAL), matching engine loading mode",
+    "forward_result": "raw32=1100; original argument contents, output, bootstrap_port and errno unchanged",
+    "exact_site_after_sigtrap_reap": "published raw32=1100",
+    "wrong_site": "forwarded, absent sample",
+    "absent": "raw32 unavailable",
+    "partial": "unpublished, raw32 unavailable",
+    "invalid_source": "invalid, raw32 unavailable",
+    "first_sample_only": true,
+    "concurrent_scalar_writers": "4 threads x 32 publications; exact UINT32_MAX, signed32=-1",
+    "synthetic_engine_sample_parent_stop_kill_ms": 523,
+    "synthetic_engine_sample_grace_ms": 512,
+    "returned_wrapper_kill_ms": 5508,
+    "blocked_wrapper_kill_ms": 5516,
+    "callback_trap_kill_corrupt_header_and_concurrent_cases": "passed",
+    "observer_abi_and_memory_bounds": "passed",
+    "interruption_cleanup_and_wait_reap": "passed",
+    "denials_preserved": [
+      "sibling read canary",
+      "HOME",
+      "outside writes",
+      "network",
+      "unknown exec",
+      "fork",
+      "hw.ncpu",
+      "hw.pagesize"
+    ]
+  },
+  "static_evidence": {
+    "call_window_evidence_id": "ev_3c7baffbc8cf8b3b402a6f8fc608afae27de015e02f27a26007466a8a8f3d782",
+    "tail_branch_stub_evidence_id": "ev_6d538006b15b11edabce4ca728f8a12d34265792d5115379b5d5901d1f94b3d5",
+    "address_mapping": "raw container file offset minus selected arm64 slice offset for __TEXT; tail stub preserves x30 and uses prior verified bootstrap_check_in GOT binding",
+    "local_sdk_definition": "servers/bootstrap_defs.h: BOOTSTRAP_NOT_PRIVILEGED=1100",
+    "local_sdk_header_sha256": "e9b68cb17a80344627edd64f57514f5c76de42d79d5ba789622ac2a976e21b93"
+  },
+  "provenance": {
+    "engine_host_sha256": "01ec14ea74baf8979081e5a7f90292b4aa2ffb4eba5407df8c3cabc765dced58",
+    "capture_dylib_sha256": "047e739e3993bae7b170acee00a93b0b4e3a84ceabf57adc126b764978a3b8f5",
+    "generated_profile_sha256": "41ef00d29ceab80b378b5c93183158d68bd7a175f4cbc9d8cee64dea190df67d",
+    "raw_task_log_sha256": "0fa2b051ccf10bb95adb1d5e684e43b8805d460d20fefe6aa17595060af9b718",
+    "raw_logs_binaries_and_proprietary_bytes_committed": false
+  },
+  "diagnosis": {
+    "proved": "same-call bootstrap_check_in returns BOOTSTRAP_NOT_PRIVILEGED at the verified engine site",
+    "supported_inference": "the existing bootstrap privilege/registration contract is unsatisfied under the unchanged deny-by-default policy",
+    "unresolved": [
+      "actual service name and cached override state",
+      "bootstrap domain and port ownership/registration source",
+      "specific sandbox or launchd rejection origin",
+      "business ready/error contract and successful lifecycle"
+    ],
+    "not_proved": [
+      "bundle ID mismatch as root cause",
+      "missing service or active-service error",
+      "a specific allowlist addition is sufficient",
+      "attempt2 historical raw32 was 1100",
+      "native host or miniapp readiness"
+    ]
+  },
+  "verification": {
+    "full_native_go_tests": "343 passed / 26 packages",
+    "after_capability_text_update": "126 passed / 3 packages",
+    "darwin_production_build": "passed",
+    "shell_syntax_and_diff_whitespace": "passed",
+    "fourth_call_guard": "exit 3 before scratch or target load; core_not_attempted",
+    "owned_supervisor_and_child_pids_checked_absent": 184,
+    "task_owned_scratch_trees_removed": 5,
+    "owned_helper_binaries_left": 0,
+    "local_untracked_evidence": ".git/task-evidence/core-attempt-3-20261205 (raw own logs and REA bundle only; not committed)"
+  }
+}

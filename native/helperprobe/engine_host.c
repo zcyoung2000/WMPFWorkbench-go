@@ -25,6 +25,9 @@ static const uintptr_t kSecondaryAddressPointRva = (uintptr_t)0xb4aeef0;
 static const uintptr_t kQueryInterfaceRva = (uintptr_t)0x974b1d0;
 static const uintptr_t kQueryInterfaceNullOutRva = (uintptr_t)0x974b354;
 static const uintptr_t kInitializeBrowsingCoreRva = (uintptr_t)0x974bcd8;
+static const uintptr_t kBootstrapCheckInCallRva = (uintptr_t)0x2bb73a8;
+static const unsigned char kBootstrapCallReturnBytes[] =
+    {0xc2, 0x6b, 0xb8, 0x95, 0xf4, 0x03, 0x00, 0xaa};
 static const uintptr_t kAddressPointSpan = (uintptr_t)0xf8;
 
 static const unsigned char kGetAppletPublicLibVersionBytes[] =
@@ -230,6 +233,14 @@ static int observe_core_once(void *receiver, uintptr_t entry,
         fputs("core_not_attempted=1; entry fingerprint or owned configuration failed\n", stderr);
         return 15;
     }
+    const uintptr_t base = (uintptr_t)image->dli_fbase;
+    if (base > UINTPTR_MAX - WMPF_BOOTSTRAP_CALLER_RVA ||
+        !read_code_fingerprint((void *)(base + kBootstrapCheckInCallRva), image,
+                               kBootstrapCheckInCallRva, kBootstrapCallReturnBytes,
+                               sizeof(kBootstrapCallReturnBytes))) {
+        fputs("core_not_attempted=1; bootstrap caller fingerprint mismatch\n", stderr);
+        return 17;
+    }
     /* Research contract: public service slot 5, x0=this, x1=JSON bytes,
      * x2=runtime parent bytes, x3=stable own observer. No internal/TLS entry. */
     static const char runtime_parent[] = "/Applications/WeChat.app/Contents/MacOS";
@@ -240,6 +251,12 @@ static int observe_core_once(void *receiver, uintptr_t entry,
         fputs("core_not_attempted=1; parent deadline handshake failed\n", stderr);
         return 16;
     }
+    if (!wmpf_telemetry_arm_bootstrap(base + WMPF_BOOTSTRAP_CALLER_RVA,
+                                     WMPF_BOOTSTRAP_ENGINE)) {
+        fputs("core_not_attempted=1; bootstrap scalar journal could not be armed\n", stderr);
+        return 18;
+    }
+    puts("bootstrap_capture_armed=1; source=verified_engine_return_site; rva=0x2bb73ac; forward_unchanged=1");
     const uint32_t raw = core.call(receiver, config, runtime_parent, &wmpf_observer_receiver);
     const uint64_t returned_ns = wmpf_core_monotonic_ns();
     wmpf_telemetry_mark_wrapper(raw, returned_ns);

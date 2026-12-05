@@ -1,6 +1,7 @@
 #include "core_control.h"
 #include "core_telemetry.h"
 #include "observer_probe.h"
+#include <dlfcn.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdint.h>
@@ -12,6 +13,106 @@
 #include <sys/mman.h>
 #include <pthread.h>
 #include <unistd.h>
+
+static kern_return_t (*wmpf_owned_bootstrap_call)(mach_port_t, const name_t, mach_port_t *);
+static const unsigned char *wmpf_owned_bootstrap_return_site;
+
+static void *concurrent_bootstrap_writer(void *unused) {
+    (void)unused;
+    for (uint32_t i = 0; i < 32; i++) {
+        wmpf_telemetry_record_bootstrap((uintptr_t)wmpf_owned_bootstrap_return_site,
+                                       UINT32_MAX);
+    }
+    return NULL;
+}
+
+static int bootstrap_capture_fixture(const char *mode) {
+    /* Match engine's later dlopen(RTLD_LAZY|RTLD_LOCAL), rather than testing
+     * only startup-linked caller imports. Leave it loaded for process lifetime. */
+    void *caller_image = dlopen(WMPF_OWNED_BOOTSTRAP_DYLIB, RTLD_LAZY | RTLD_LOCAL);
+    if (caller_image == NULL) return 19;
+    union {
+        void *symbol;
+        kern_return_t (*call)(mach_port_t, const name_t, mach_port_t *);
+    } entry = {.symbol = dlsym(caller_image, "wmpf_owned_bootstrap_call")};
+    wmpf_owned_bootstrap_call = entry.call;
+    wmpf_owned_bootstrap_return_site = dlsym(caller_image, "wmpf_owned_bootstrap_return_site");
+    if (entry.symbol == NULL || wmpf_owned_bootstrap_return_site == NULL) return 20;
+    const int parent_stop = strcmp(mode, "bootstrap-capture-parent-stop") == 0;
+    if (!wmpf_telemetry_arm_bootstrap((uintptr_t)wmpf_owned_bootstrap_return_site,
+            parent_stop ? WMPF_BOOTSTRAP_ENGINE : WMPF_BOOTSTRAP_OWNED_FIXTURE)) return 12;
+    WmpfCoreTelemetry *journal = mmap(NULL, sizeof(*journal), PROT_READ | PROT_WRITE,
+                                     MAP_SHARED, WMPF_TELEMETRY_FD, 0);
+    if (journal == MAP_FAILED) return 13;
+    if (parent_stop) {
+        /* Synthetic engine-schema scalar: no engine or bootstrap call here. */
+        wmpf_telemetry_record_bootstrap((uintptr_t)wmpf_owned_bootstrap_return_site, 1100);
+        puts("owned_bootstrap_parent_stop_fixture=1; engine_loaded=0");
+        wmpf_core_observation_wait();
+    }
+    if (strcmp(mode, "bootstrap-capture-absent") == 0) {
+        (void)raise(SIGTRAP);
+        return 99;
+    }
+    if (strcmp(mode, "bootstrap-capture-partial") == 0) {
+        journal->bootstrap.raw32 = 777; /* deliberately NOT published */
+        atomic_store_explicit(&journal->bootstrap.state, 1, memory_order_relaxed);
+        (void)raise(SIGTRAP);
+        return 99;
+    }
+    if (strcmp(mode, "bootstrap-capture-invalid") == 0) {
+        journal->bootstrap.source = UINT32_MAX;
+        atomic_store_explicit(&journal->bootstrap.state, 2, memory_order_release);
+        (void)raise(SIGTRAP);
+        return 99;
+    }
+    if (strcmp(mode, "bootstrap-capture-concurrent") == 0) {
+        pthread_t writers[4];
+        for (size_t i = 0; i < 4; i++) {
+            if (pthread_create(&writers[i], NULL, concurrent_bootstrap_writer, NULL)) return 17;
+        }
+        for (size_t i = 0; i < 4; i++) (void)pthread_join(writers[i], NULL);
+        const int exact = atomic_load_explicit(&journal->bootstrap.state, memory_order_acquire) == 2 &&
+            journal->bootstrap.raw32 == UINT32_MAX && journal->bootstrap.monotonic_ns != 0;
+        printf("owned_bootstrap_concurrent threads=4 scalar_exact=%d\n", exact);
+        if (!exact) return 18;
+        (void)raise(SIGTRAP);
+        return 99;
+    }
+    name_t name = {0}, before;
+    (void)snprintf(name, sizeof(name), "org.wmpfworkbench.owned-probe.%d", getpid());
+    memcpy(before, name, sizeof(name));
+    mach_port_t direct_receive = MACH_PORT_NULL, forwarded_receive = MACH_PORT_NULL;
+    errno = EDOM;
+    const kern_return_t direct = bootstrap_check_in(bootstrap_port, name, &direct_receive);
+    const int direct_errno = errno;
+    if (direct != BOOTSTRAP_NOT_PRIVILEGED || direct_receive != MACH_PORT_NULL ||
+        memcmp(name, before, sizeof(name)) != 0) return 14;
+    if (strcmp(mode, "bootstrap-capture-wrong-site") == 0) {
+        if (atomic_load_explicit(&journal->bootstrap.state, memory_order_acquire) != 0) return 15;
+        puts("owned_bootstrap_wrong_site ignored=1; actual_call_forwarded=1");
+        (void)raise(SIGTRAP);
+        return 99;
+    }
+    const mach_port_t port_before = bootstrap_port;
+    errno = EDOM;
+    const kern_return_t forwarded = wmpf_owned_bootstrap_call(bootstrap_port, name, &forwarded_receive);
+    const int forwarded_errno = errno;
+    const int unchanged = direct == forwarded && direct_errno == forwarded_errno &&
+        direct_receive == forwarded_receive && memcmp(name, before, sizeof(name)) == 0 &&
+        port_before == bootstrap_port;
+    const int exact = atomic_load_explicit(&journal->bootstrap.state, memory_order_acquire) == 2 &&
+        journal->bootstrap.raw32 == (uint32_t)forwarded;
+    wmpf_telemetry_record_bootstrap((uintptr_t)wmpf_owned_bootstrap_return_site, UINT32_MAX);
+    const int retained = journal->bootstrap.raw32 == (uint32_t)forwarded;
+    printf("owned_bootstrap_forwarded unchanged=%d original_raw32=%u errno_equal=%d journal_exact=%d first_sample_retained=%d\n",
+           unchanged, (uint32_t)forwarded, direct_errno == forwarded_errno, exact, retained);
+    if (!unchanged || !exact || !retained) return 16;
+    /* The saved scalar must survive the same fatal signal/reap path as Core.
+     * No handler, flush or destructor is needed for release-published memory. */
+    (void)raise(SIGTRAP);
+    return 99;
+}
 
 static int query_pagesize(void) {
     errno = 0;
@@ -72,6 +173,9 @@ int main(int argc, char **argv) {
                query_pagesize() ? 0 : 8;
     }
     if (!wmpf_core_observation_begin()) return 3;
+    if (strncmp(argv[1], "bootstrap-capture-", 18) == 0) {
+        return bootstrap_capture_fixture(argv[1]);
+    }
     if (strcmp(argv[1], "bootstrap-denied") == 0) {
         name_t name;
         (void)snprintf(name, sizeof(name), "org.wmpfworkbench.owned-probe.%d", getpid());

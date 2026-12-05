@@ -46,6 +46,12 @@ for tool in /usr/bin/clang /usr/bin/sandbox-exec /usr/bin/grep /usr/bin/sed /usr
 done
 
 ROOT="$(cd "$(dirname "$0")" && pwd -P)"
+# The sole authorized third observation is recorded. Fail before scratch,
+# fixtures, dlopen or Core: this task never authorizes a fourth initialization.
+if [[ "$CORE_OBSERVE" -eq 1 && -f "$ROOT/evidence/core-attempt-3.json" ]]; then
+  echo "core_not_attempted=1; third-observation budget exhausted; refusing fourth Core call" >&2
+  exit 3
+fi
 APP="/Applications/WeChat.app"
 APPEX="$APP/Contents/MacOS/WeChatAppEx.app"
 APP_FRAMEWORKS="$APP/Contents/Frameworks"
@@ -77,6 +83,8 @@ CORE_FIXTURE="$SCRATCH/core-observation-fixture"
 CORE_SUPERVISOR="$SCRATCH/core-supervisor"
 REAPER="$SCRATCH/reaper-fixture"
 LIB="$SCRATCH/libwmpf_probe_fixture.dylib"
+BOOTSTRAP_LIB="$SCRATCH/libwmpf_bootstrap_caller.dylib"
+CAPTURE_LIB="$SCRATCH/libwmpf_bootstrap_capture.dylib"
 MARKER="$SCRATCH/constructor-ran.txt"
 REPORT="$SCRATCH/constructor-observations.txt"
 ENGINE_REPORT="$SCRATCH/engine-probe.log"
@@ -468,18 +476,29 @@ fi
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" \
   -o "$HOST" "$ROOT/host.c" "$ROOT/memory_probe.c" "$ROOT/activity_probe.c" -ldl
 chmod 700 "$HOST"
+# This owned startup dependency resolves only our exported journal callback.
+# No DYLD environment injection, target instruction patch or permission change.
+/usr/bin/clang -std=c11 -Wall -Wextra -Werror -dynamiclib -I "$ROOT" \
+  -Wl,-U,_wmpf_telemetry_record_bootstrap -o "$CAPTURE_LIB" "$ROOT/bootstrap_capture.c"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$ENGINE_HOST" \
   "$ROOT/engine_host.c" "$ROOT/memory_probe.c" "$ROOT/activity_probe.c" \
   "$ROOT/observer_probe.c" "$ROOT/observer_trampolines.S" "$ROOT/core_control.c" \
-  "$ROOT/core_telemetry.c" -pthread -ldl
+  "$ROOT/core_telemetry.c" -Wl,-exported_symbol,_wmpf_telemetry_record_bootstrap \
+  -Wl,-needed_library,"$CAPTURE_LIB" -pthread -ldl
 chmod 700 "$ENGINE_HOST"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" -o "$OBSERVER_FIXTURE" \
   "$ROOT/observer_abi_fixture.c" "$ROOT/observer_probe.c" \
   "$ROOT/memory_probe.c" "$ROOT/observer_trampolines.S" -pthread
 chmod 700 "$OBSERVER_FIXTURE"
+# A separate owned caller image exercises the same import-stub ABI as engine.
+# No target image is used by fixtures.
+/usr/bin/clang -dynamiclib -o "$BOOTSTRAP_LIB" "$ROOT/bootstrap_caller_fixture.S"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" -o "$CORE_FIXTURE" \
+  "-DWMPF_OWNED_BOOTSTRAP_DYLIB=\"$BOOTSTRAP_LIB\"" \
   "$ROOT/core_observation_fixture.c" "$ROOT/core_control.c" "$ROOT/core_telemetry.c" \
-  "$ROOT/observer_probe.c" "$ROOT/memory_probe.c" "$ROOT/observer_trampolines.S" -pthread
+  "$ROOT/observer_probe.c" "$ROOT/memory_probe.c" "$ROOT/observer_trampolines.S" \
+  -Wl,-exported_symbol,_wmpf_telemetry_record_bootstrap \
+  -Wl,-needed_library,"$CAPTURE_LIB" -pthread
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" -o "$CORE_SUPERVISOR" \
   "$ROOT/core_supervisor.c" "$ROOT/core_telemetry.c" "$ROOT/observer_probe.c" \
   "$ROOT/memory_probe.c" "$ROOT/observer_trampolines.S" -pthread
@@ -521,7 +540,7 @@ SYSTEM_DEP_COUNT=0
 if [[ -f "$ENGINE" ]]; then
   while IFS= read -r dependency; do
     case "$dependency" in
-      "$LIB") continue ;; # own fixture install-name, already under scratch
+      "$LIB"|"$BOOTSTRAP_LIB"|"$CAPTURE_LIB") continue ;; # owned install-names, already under scratch
       /System/Library/Frameworks/*)
         framework="${dependency%%.framework/*}.framework"
         [[ "$framework" == /System/Library/Frameworks/*.framework ]] || {
@@ -549,7 +568,7 @@ if [[ -f "$ENGINE" ]]; then
         ;;
     esac
   done < <(
-    for image in "$ENGINE" "$HOST" "$ENGINE_HOST" "$OBSERVER_FIXTURE" "$CORE_FIXTURE" "$REAPER" "$LIB"; do
+    for image in "$ENGINE" "$HOST" "$ENGINE_HOST" "$OBSERVER_FIXTURE" "$CORE_FIXTURE" "$REAPER" "$LIB" "$BOOTSTRAP_LIB" "$CAPTURE_LIB"; do
       [[ -f "$image" ]] || continue
       /usr/bin/otool -arch arm64 -L "$image" || exit 3
     done | /usr/bin/awk 'NR > 1 && $1 ~ /^\// && $1 !~ /:$/ { print $1 }' | /usr/bin/sort -u
@@ -714,6 +733,44 @@ echo "PASS: exact hw.pagesize_compat read alone fixes sysconf/MIB/name query to 
 /usr/bin/grep -Fq 'owned_bootstrap_check_in kr=1100 not_privileged=1 receive_is_null=1' "$SCRATCH/bootstrap-denied.log"
 /usr/bin/grep -Fq 'target_exit_or_signal exit=0' "$SCRATCH/bootstrap-denied.log"
 echo "PASS: own-only bootstrap_check_in under unchanged policy returns BOOTSTRAP_NOT_PRIVILEGED; no service permission added"
+
+for capture_case in forwarded wrong-site absent partial invalid concurrent; do
+  capture_mode="bootstrap-capture-$capture_case"
+  start_runner "$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" "$capture_mode" >"$SCRATCH/$capture_mode.log" 2>&1
+  start_watchdog 15 0.5
+  wait_runner
+  [[ "$RUNNER_STATUS" -eq 0 ]] || { /bin/cat "$SCRATCH/$capture_mode.log" >&2; exit 1; }
+  /usr/bin/grep -Fq 'target_exit_or_signal signal=5' "$SCRATCH/$capture_mode.log" || { /bin/cat "$SCRATCH/$capture_mode.log" >&2; exit 1; }
+  /usr/bin/grep -Fq 'parent_reaped=1' "$SCRATCH/$capture_mode.log"
+  case "$capture_case" in
+    forwarded)
+      /usr/bin/grep -Fq 'owned_bootstrap_forwarded unchanged=1 original_raw32=1100 errno_equal=1 journal_exact=1 first_sample_retained=1' "$SCRATCH/$capture_mode.log"
+      /usr/bin/grep -Fq 'parent_bootstrap_sample status=published source=owned_fixture caller_rva=0x0 raw32=1100 signed32=1100' "$SCRATCH/$capture_mode.log" ;;
+    concurrent)
+      /usr/bin/grep -Fq 'owned_bootstrap_concurrent threads=4 scalar_exact=1' "$SCRATCH/$capture_mode.log"
+      /usr/bin/grep -Fq 'parent_bootstrap_sample status=published source=owned_fixture caller_rva=0x0 raw32=4294967295 signed32=-1' "$SCRATCH/$capture_mode.log" ;;
+    wrong-site)
+      /usr/bin/grep -Fq 'owned_bootstrap_wrong_site ignored=1; actual_call_forwarded=1' "$SCRATCH/$capture_mode.log"
+      /usr/bin/grep -Fq 'parent_bootstrap_sample status=absent; raw32=unavailable' "$SCRATCH/$capture_mode.log" ;;
+    absent) /usr/bin/grep -Fq 'parent_bootstrap_sample status=absent; raw32=unavailable' "$SCRATCH/$capture_mode.log" ;;
+    partial) /usr/bin/grep -Fq 'parent_bootstrap_sample status=unpublished; raw32=unavailable' "$SCRATCH/$capture_mode.log" ;;
+    invalid) /usr/bin/grep -Fq 'parent_bootstrap_sample status=invalid; raw32=unavailable' "$SCRATCH/$capture_mode.log" ;;
+  esac
+  captured_child="$(/usr/bin/awk '/^owned_processes / { split($4,c,"="); print c[2] }' "$SCRATCH/$capture_mode.log")"
+  if /bin/ps -p "$captured_child" -o pid= | /usr/bin/grep -Eq '[0-9]'; then
+    echo "bootstrap capture fixture child remains after reap" >&2; exit 1
+  fi
+done
+echo "PASS: owned dylib forwards bootstrap unchanged with errno/ABI intact; exact-site scalar survives SIGTRAP/reap; wrong-site, absent, partial, invalid, concurrent and first-sample cases passed"
+start_runner "$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" bootstrap-capture-parent-stop >"$SCRATCH/bootstrap-capture-parent-stop.log" 2>&1
+start_watchdog 15 0.5
+wait_runner
+[[ "$RUNNER_STATUS" -eq 0 ]] || { /bin/cat "$SCRATCH/bootstrap-capture-parent-stop.log" >&2; exit 1; }
+/usr/bin/grep -Fq 'owned_bootstrap_parent_stop_fixture=1; engine_loaded=0' "$SCRATCH/bootstrap-capture-parent-stop.log"
+/usr/bin/grep -Fq 'parent_bootstrap_captured_stop=1' "$SCRATCH/bootstrap-capture-parent-stop.log"
+/usr/bin/grep -Fq 'parent_reaped=1' "$SCRATCH/bootstrap-capture-parent-stop.log"
+/usr/bin/awk '/^parent_hard_kill / { split($2,a,"="); split($3,g,"="); if (a[2] <= 1000 && g[2] <= 1000) ok=1 } END { exit !ok }' "$SCRATCH/bootstrap-capture-parent-stop.log"
+echo "PASS: published synthetic engine scalar stops the owned parent immediately; TERM/KILL/reap completes within 1s"
 
 "$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" journal-missing >"$SCRATCH/journal-missing.log" 2>&1 && missing_status=0 || missing_status=$?
 [[ "$missing_status" -eq 3 ]] || { /bin/cat "$SCRATCH/journal-missing.log" >&2; exit 1; }

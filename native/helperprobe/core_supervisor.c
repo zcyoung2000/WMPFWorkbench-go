@@ -107,7 +107,17 @@ int main(int argc, char **argv) {
         }
         if (status.si_pid == child) break;
         const uint64_t now = now_ms();
-        if (monitor_error || now == 0 || interrupted || now >= deadline) {
+        /* Stop this observation as soon as the exact engine scalar is safely
+         * published. The wrapper still returns the original result; only this
+         * owned supervisor controls process lifetime. Invalid/fixture samples
+         * do not qualify, and the absolute deadline is never extended. */
+        const int captured = began &&
+            atomic_load_explicit(&journal->bootstrap.armed, memory_order_acquire) == 1 &&
+            atomic_load_explicit(&journal->bootstrap.state, memory_order_acquire) == 2 &&
+            journal->bootstrap.source == WMPF_BOOTSTRAP_ENGINE &&
+            journal->bootstrap.caller_rva == WMPF_BOOTSTRAP_CALLER_RVA;
+        if (captured) puts("parent_bootstrap_captured_stop=1; no retry or readiness claim");
+        if (monitor_error || now == 0 || interrupted || now >= deadline || captured) {
             cutoff = 1;
             terminated = now;
             printf("parent_deadline_terminate core_began=%d elapsed_from_begin_ms=%llu interrupted=%d\n",

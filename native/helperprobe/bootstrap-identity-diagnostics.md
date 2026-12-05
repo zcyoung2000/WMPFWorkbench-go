@@ -1,5 +1,7 @@
 # Bootstrap 输入、bundle 身份与公开诊断的边界
 
+> 历史阶段记录：下文保留第三次授权之前的证据和限制。后续另行授权的最后一次受控观测已在精确 engine 返回点取得 `kr=1100 / BOOTSTRAP_NOT_PRIVILEGED`，累计三次，未进行第四次。见 [最新 Core 记录](core-observation.md#attempt-32026-12-05受控返回码观测) 和 [第三次机器摘要](evidence/core-attempt-3.json)。该新值不补写第二次历史，实际服务名/域/端口所有权和独立宿主 ready 仍未解决。
+
 接续 [返回码保存点](bootstrap-kr-recovery.md)。本轮复用原任务、同一精确映像和 REA bundle；未再次运行引擎、未改变权限、未查询或注册候选服务。只读公开 bundle plist、静态窗口和仓库源码，并改进独立的元数据诊断及 HTTPS helper 字段保留。
 
 ## 调用前输入和覆盖设置路径

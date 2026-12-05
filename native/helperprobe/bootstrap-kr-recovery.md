@@ -1,5 +1,7 @@
 # `bootstrap_check_in` 返回码的可恢复范围
 
+> 历史阶段记录：下文保留第三次授权之前的证据和限制。后续另行授权的最后一次受控观测已在精确 engine 返回点取得 `kr=1100 / BOOTSTRAP_NOT_PRIVILEGED`，累计三次，未进行第四次。见 [最新 Core 记录](core-observation.md#attempt-32026-12-05受控返回码观测) 和 [第三次机器摘要](evidence/core-attempt-3.json)。该新值不补写第二次历史，实际服务名/域/端口所有权和独立宿主 ready 仍未解决。
+
 此记录接续 [异步 fatal 定位](async-bootstrap-failure.md)，只分析同一引擎的有限静态窗口、已保存第二次 `.ips`、已保存 REA Evidence 及对应提交的自有 helper 源码。原任务继续复用；未第三次执行 Core，未增加任何沙箱、IPC、网络或用户目录权限，未使用候选服务名请求真实服务。
 
 ## 返回码的保存链已经定位

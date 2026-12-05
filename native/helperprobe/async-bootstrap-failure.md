@@ -1,5 +1,7 @@
 # 第二次 Core 异步 fatal：Mach bootstrap 前置条件
 
+> 历史阶段记录：下文保留第三次授权之前的证据和限制。后续另行授权的最后一次受控观测已在精确 engine 返回点取得 `kr=1100 / BOOTSTRAP_NOT_PRIVILEGED`，累计三次，未进行第四次。见 [最新 Core 记录](core-observation.md#attempt-32026-12-05受控返回码观测) 和 [第三次机器摘要](evidence/core-attempt-3.json)。该新值不补写第二次历史，实际服务名/域/端口所有权和独立宿主 ready 仍未解决。
+
 本轮仅复盘已提交的两次真实运行、精确引擎静态窗口和自有 fixture。未再次运行真实引擎，Core 累计仍为两次，未修改沙箱 profile。观察与推断分别记录在 [机器摘要](evidence/bootstrap-failure-follow-up.json)。
 
 ## 从终端 trap 回溯到实际失败检查

@@ -1,5 +1,7 @@
 # 有界 Core 观测记录
 
+当前累计三次真实 Core 调用。第三次是另行明确授权的最后一次受控标量观测，已取到 `BOOTSTRAP_NOT_PRIVILEGED (1100)`；未调用第四次，保持 `probe_only`。下文前两次记录保留当时的证据与限制，不能用第三次的值补写第二次历史。
+
 ## Attempt 1：2026-12-05 09:40:55 +0800
 
 自有 arm64 helper；WeChat 4.2.1 / AppEx 2.5.9.26333（9.26333）。公开 Resources 引擎 SHA-256：`c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736`，arm64 LC_UUID：`4C4C448E-5555-3144-A1BD-FA2EB09CE762`，Universal slice offset：215711744，`__TEXT vmaddr/fileoff=0/0`。
@@ -97,3 +99,45 @@ parent_reaped=1
 本阶段保持 `probe_only`。可用宿主仍缺异步 fatal 原因、ready/error 业务判据、成功启动的资源与授权、接受事件的结果 schema 及正常停机生命周期。此次观测不因失败自动扩大这些权限或重试。
 
 后续离线核对已将原始失败条件定位为 **`bootstrap_check_in` 非 `KERN_SUCCESS`**；最后 trap 位于 fatal 日志处理链，不能将邻近 substr 字符串当作原始失败。相同策略的自有命名 fixture 返回 `BOOTSTRAP_NOT_PRIVILEGED (1100)`，但目标历史 kr 仍未知。新实现可由父进程在回收后恢复固定映射中的已发布 callback；只用自有 fixture 验证，未第三次运行真实引擎，不能补回本次历史记录。见 [Mach bootstrap 定位与崩溃后遥测](async-bootstrap-failure.md)。
+
+## Attempt 3：2026-12-05，受控返回码观测
+
+本次续接从 `c5ab485` 和前线程未提交的四个修改文件、两个新源文件开始；本地与远端目标分支均为该提交，保留原实现后完成接入及验证。用户只授权这一次第三次真实初始化，未授权第四次或权限扩展。脱敏机器证据见 [core-attempt-3.json](evidence/core-attempt-3.json)。
+
+### 自有转发层与运行前门槛
+
+`bootstrap_capture.c` 编译为本轮 helper 启动时链接的自有 dylib，通过 `__DATA,__interpose` 转发系统 `bootstrap_check_in`。没有 `DYLD_*` 注入，不启动、附加、注入或改签微信/官方 AppEx；不修改引擎指令、服务名、bootstrap port 或输出指针。转发函数只调用原函数一次，保留 ABI 定义的 32 位结果，保存系统调用后的 errno，采样后恢复 errno 并返回原值。自有 dylib 反汇编确认原参数寄存器重载后直接调用、16 字节栈对齐、保存/恢复 x29/x30，没有使用 x18。
+
+先前将 interpose 放在主可执行文件的草稿没有捕获到自有匹配调用，夹具正确失败，当时未运行真实 Core。改为启动链接的自有 dylib 后，通过另一个自有 dylib 的汇编调用桩验证。该调用者按与引擎相同的 `dlopen(RTLD_LAZY|RTLD_LOCAL)` 加载；匹配调用记录 1100，结果/输出/参数内容/errno 与基准一致，错误调用点仍转发但不记录。
+
+固定 journal 升级为 v2、283224 字节，仍经父进程创建并立即 unlink 的 MAP_SHARED 文件及 FD 102 传递，没有新增沙箱权限。运行前以原映像基址和执行区域校验 `0x2bb73a8` 调用/返回指纹，只给私有原子变量配置 `base+0x2bb73ac`。仅精确返回地址能 CAS 预留唯一槽；复制低 32 位及单调时间后 release 发布。服务名和运行时指针不进入记录，重复/并发写入不能覆盖第一条。父进程 acquire 后校验来源/常量 RVA；缺失、未发布和损坏状态均明确输出 unavailable。
+
+同策略自有夹具覆盖：转发与 errno、精确点/错误点、未采集、仅预留、坏来源、首次值保留、4 线程各 32 次标量发布及 SIGTRAP 后恢复；原 callback 的 SIGTRAP/SIGKILL/并发/损坏记录、header、FD 缺失、六槽 ABI、内存边界、所有拒绝检查也通过。新增 synthetic engine-schema 夹具证明父进程看到标量后立即开始 TERM，在本次 523 ms 完成 KILL/reap；returned/blocked 的绝对截止分别为 5508/5516 ms，grace 507/509 ms，仍不因返回或回调延长。中断和 cleanup 均回收，父/子进程组不同。
+
+运行前重新核对完整 SHA、版本、严格签名及 arm64 UUID。REA 精确窗口确认 `0x2bb73a8` 调用、`0x2bb73ac` 保存结果；导入桩尾跳转 `br x16` 保留 x30，连接到此前已验证的 bootstrap_check_in GOT 槽。新 Evidence：`ev_3c7baffbc8cf8b3b402a6f8fc608afae27de015e02f27a26007466a8a8f3d782`、`ev_6d538006b15b11edabce4ca728f8a12d34265792d5115379b5d5901d1f94b3d5`。第一次以格式加载后的 container 地址读取失败，未当作证据；改用明确 raw 文件映射、arm64、64 位和正确 slice 地址后读取成功。
+
+### 真实结果
+
+```text
+parent_core_deadline_armed monotonic_ms=2156974769
+core_call_begin monotonic_ns=2156974769851000
+bootstrap_capture_armed=1; source=verified_engine_return_site; rva=0x2bb73ac; forward_unchanged=1
+core_wrapper_return_raw32=0 signed32=0 monotonic_ns=2156974772900000; submission_only=1
+target_exit_or_signal signal=5
+parent_reaped=1
+parent_journal source=post_reap bytes=283224 attached=1 call_began=1 wrapper_returned=1
+parent_bootstrap_sample status=published source=engine_return_site caller_rva=0x2bb73ac raw32=1100 signed32=1100 monotonic_ns=2156974774562000; scalar_only=1
+observer_record_summary reserved=0 published=0 overflow=0 payload_bytes_disclosed=0
+```
+
+公开 wrapper 在 begin 后 **3.049 ms 返回 0**，bootstrap 标量在 **4.711 ms** 发布，随后 helper **SIGTRAP**；它在父进程下一次标量轮询前已经退出，父进程完成组回收及 wait/reap。监督者 PID 50674、自有子 PID 50678 均已不存在。没有等待 ready、继续试权限或再调用。shell 返回 0 只表示观测流程完成。本次未读取新的 `.ips`，不把第二次的确切 fault PC/thread 冒充第三次的已解析现场。
+
+本次没有已发布 callback，记录为 reserved/published/overflow 均 0；这仅限定该次固定 journal 的发布记录，不补回第二次，也不证明全历史没有回调或业务状态。
+
+### 最小静态诊断与剩余阻塞
+
+本机 SDK `servers/bootstrap_defs.h` 明确定义 `BOOTSTRAP_NOT_PRIVILEGED=1100`，而 unknown-service/active-service 分别有其他值。现在能确认的是**本次真实引擎在已核验的 bootstrap check-in 点返回权限类错误 1100**，不再只是同策略自有 fixture 的旁证。它与既有 `w20 != 0 → CHECK → fatal` 静态路径一致。
+
+未采集实际服务名、覆盖状态、bootstrap 域/端口所有权或 launchd 拒绝记录，因此不能细分为某条 Seatbelt 规则、错误继承域、注册来源或进程身份问题；不能据此伪装 bundle ID、替换参数、按候选名试 IPC，或声称只需增加一条权限。第二次的历史 raw32 仍未恢复。
+
+继续推进仍需自有 Mach rendezvous 命名、域和端口注册/所有权契约的独立设计与审阅，以及业务 ready/error、成功资源/身份、事件结果和停机生命周期验证。首屏没有通过，保持 `probe_only`。脚本发现已提交的本次 receipt 后，在创建 scratch/运行夹具/加载引擎前拒绝 `--engine-core-observe`，防止第四次调用；本次授权到此用尽。

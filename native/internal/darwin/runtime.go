@@ -99,7 +99,7 @@ func (r *Runtime) Capabilities() []Capability {
 		{ID: "open_wechat", Status: "available", Detail: "由用户点击后调用 macOS open 激活正常微信客户端"},
 		{ID: "cdp_attach", Status: "conditional", Detail: "仅支持用户显式提供的本机 loopback DevTools / LanDebug 端点；功能取决于目标授权与实际协议"},
 		{ID: "launch_published", Status: "conditional", Detail: "可配置获权网站应用 HTTPS origin、同源 ticket 路由、网站 AppID、目标原始 ID 与启动页；真实 SDK 调用仍须网站端集成、账号授权和客户端权限"},
-		{ID: "independent_host", Status: "probe_only", Detail: "固定版本载荷的隔离探针已验证版本、QI 拒绝分支与线程活性；第二次受限 Core 观测在公开包装器返回 0 后触发 bootstrap_check_in 非零返回 fatal，实际错误码仍未知。环境发现仅读公开元数据，不执行引擎；宿主 ready、登录、授权与目标首屏未验收"},
+		{ID: "independent_host", Status: "probe_only", Detail: "固定版本载荷的隔离探针已验证版本、QI 拒绝分支与线程活性；第三次受限 Core 观测在精确返回点取得 bootstrap_check_in 错误码 1100（BOOTSTRAP_NOT_PRIVILEGED），公开包装器返回 0 后仍 SIGTRAP，已回收且禁止第四次调用。环境发现仅读公开元数据，不执行引擎；宿主 ready、登录、授权与目标首屏未验收"},
 		{ID: "offline_package", Status: "available_with_limits", Detail: "仅处理用户显式选择的 wxapkg 文件或目录；V1MMWX 可用用户提供的 AppID 解密，明文包可直接解包。源码反编译/工程结构恢复不在此能力内"},
 	}
 }

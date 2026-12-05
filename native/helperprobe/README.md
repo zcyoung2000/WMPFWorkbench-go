@@ -4,6 +4,8 @@
 
 ```bash
 bash native/helperprobe/run-macos-fixture.sh --core-fixture-only
+# 仅自有 PID 服务名的一次 check-in；使用现行权限，预期 1100，不加载引擎：
+bash native/helperprobe/run-macos-fixture.sh --mach-registration-fixture-only
 bash native/helperprobe/run-macos-fixture.sh --engine-dlopen-symbol-probe
 bash native/helperprobe/run-macos-fixture.sh --engine-factory-probe
 bash native/helperprobe/run-macos-fixture.sh --engine-contract-probe
@@ -12,7 +14,7 @@ bash native/helperprobe/run-macos-fixture.sh --engine-activity-probe
 # bash native/helperprobe/run-macos-fixture.sh --engine-core-observe
 ```
 
-无参数运行全部自有夹具，不加载引擎。`--supervisor-fixture-only` 只验证旧进程组监督器，不经过 Seatbelt，不能用它宣称沙箱通过。
+无参数运行原有自有夹具集合，不加载引擎；新增的 Mach check-in 夹具只通过专用参数运行。`--supervisor-fixture-only` 只验证旧进程组监督器，不经过 Seatbelt，不能用它宣称沙箱通过。前缀真实写入链、AppShim 借用单例和下一精确权限对照见 [bootstrap 工程收敛](bootstrap-engineering.md)；自有 `1100` 不直接归因引擎。
 
 ## 身份和入口校验
 

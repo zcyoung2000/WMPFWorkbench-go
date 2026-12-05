@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "scope": "self_owned_fixture_only",
+  "command": "bash native/helperprobe/run-macos-fixture.sh --mach-registration-fixture-only",
+  "source": "native/helperprobe/mach_registration_fixture.c",
+  "profile_template": "native/helperprobe/worker.sb.template",
+  "profile_template_sha256": "7a71bcab77f366097d78e545fde706c6344758cb06b8cb6df05c5e76b62904b1",
+  "profile_permissions_changed": false,
+  "fixture_pid": 75236,
+  "fixture_service_name": "com.wmpfworkbench.helperprobe.MachPortRendezvousServer.75236",
+  "bootstrap_check_in_calls": 1,
+  "bootstrap_kr": 1100,
+  "receive_port_valid": false,
+  "receive_right_observed": false,
+  "exit_code": 0,
+  "engine_loaded": false,
+  "engine_executed": false,
+  "engine_1100_attributed": false,
+  "exact_name_allow_branch_executed": false,
+  "core_calls_this_turn": 0,
+  "core_calls_total": 3,
+  "third_core_receipt_sha256": "a4cf791ae4e8a605c466542c6febd22294525ccf18477a68b1768ce2be51733e",
+  "limitations": [
+    "This establishes a denial baseline, not a permission-variable causal comparison.",
+    "The engine's actual name, bootstrap domain and service ownership were not observed."
+  ]
+}

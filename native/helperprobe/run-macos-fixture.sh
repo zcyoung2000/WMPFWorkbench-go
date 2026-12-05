@@ -8,7 +8,10 @@ CONTRACT_PROBE=0
 ACTIVITY_PROBE=0
 CORE_OBSERVE=0
 CORE_FIXTURE_ONLY=0
-if [[ "$#" -eq 1 && "$1" == "--core-fixture-only" ]]; then
+MACH_REGISTRATION_FIXTURE_ONLY=0
+if [[ "$#" -eq 1 && "$1" == "--mach-registration-fixture-only" ]]; then
+  MACH_REGISTRATION_FIXTURE_ONLY=1
+elif [[ "$#" -eq 1 && "$1" == "--core-fixture-only" ]]; then
   CORE_FIXTURE_ONLY=1
 elif [[ "$#" -eq 1 && "$1" == "--supervisor-fixture-only" ]]; then
   SUPERVISOR_FIXTURE_ONLY=1
@@ -33,7 +36,7 @@ elif [[ "$#" -eq 1 && "$1" == "--engine-core-observe" ]]; then
   ACTIVITY_PROBE=1
   CORE_OBSERVE=1
 elif [[ "$#" -ne 0 ]]; then
-  echo "usage: $0 [--supervisor-fixture-only|--engine-dlopen-symbol-probe|--engine-factory-probe|--engine-contract-probe|--engine-activity-probe|--engine-core-observe]" >&2
+  echo "usage: $0 [--core-fixture-only|--mach-registration-fixture-only|--supervisor-fixture-only|--engine-dlopen-symbol-probe|--engine-factory-probe|--engine-contract-probe|--engine-activity-probe|--engine-core-observe]" >&2
   exit 2
 fi
 
@@ -471,6 +474,13 @@ if [[ "$SUPERVISOR_FIXTURE_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
+if [[ "$MACH_REGISTRATION_FIXTURE_ONLY" -eq 1 ]]; then
+  # Reuse the existing executable slot and unchanged profile. Only this owned
+  # fixture is built; otool below reads dependencies without loading the engine.
+  /usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$CORE_FIXTURE" \
+    "$ROOT/mach_registration_fixture.c"
+  chmod 700 "$CORE_FIXTURE"
+else
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -dynamiclib -I "$ROOT" \
   -o "$LIB" "$ROOT/fixture.c"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" \
@@ -506,6 +516,7 @@ chmod 700 "$CORE_FIXTURE" "$CORE_SUPERVISOR"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$REAPER" \
   "$ROOT/reaper_fixture.c"
 chmod 700 "$REAPER"
+fi
 
 DYLD_CACHE_DIR="/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld"
 DYLD_CACHE_RULES="$SCRATCH/dyld-cache.rules"
@@ -599,6 +610,16 @@ PROFILE_TEMPLATE="$SCRATCH/worker.sb.in"
   { print }
 ' "$PROFILE_TEMPLATE" >"$PROFILE"
 if [[ "${WMPF_PROBE_DEBUG:-}" == "1" ]]; then cat "$PROFILE"; fi
+
+if [[ "$MACH_REGISTRATION_FIXTURE_ONLY" -eq 1 ]]; then
+  start_runner "$CORE_FIXTURE" --sandbox "$PROFILE" denied >"$SCRATCH/mach-registration.log" 2>&1
+  start_watchdog 5 0.5
+  wait_runner
+  /bin/cat "$SCRATCH/mach-registration.log"
+  [[ "$RUNNER_STATUS" -eq 0 ]] || { echo "owned Mach check-in fixture failed: $RUNNER_STATUS" >&2; exit 1; }
+  echo "PASS: unchanged helper policy rejected one owned PID name; engine not loaded; target 1100 remains unattributed"
+  exit 0
+fi
 
 
 if [[ -e "$FORBIDDEN" || -e "$READ_CANARY" ]]; then echo "unexpected pre-existing outside marker" >&2; exit 1; fi

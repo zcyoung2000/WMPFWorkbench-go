@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "scope": "Attempt 2 follow-up: offline exact-image branch resolution and self-owned fixtures only",
+  "core_attempt_count_total": 2,
+  "new_engine_executions": 0,
+  "third_core_attempted": false,
+  "engine_sha256": "c59e0b786d935aa1efeb3c0c9b1d051018af328236a3c279ba01ce80cdf35736",
+  "attempt2_ips_sha256": "d9484897b3ce58955e4dd21e6a913d176de213b6b59fe716a1577cbd30f6a2c7",
+  "static_observation": {
+    "failure_call_rva": "0x2bb73a8",
+    "failure_import": "_bootstrap_check_in",
+    "bootstrap_port_import": "_bootstrap_port",
+    "raw_return_saved_in": "w20",
+    "nonzero_branch_rva": "0x2bb73fc",
+    "nonzero_destination_rva": "0x2bb7538",
+    "fatal_check_text": "Check failed: kr == KERN_SUCCESS",
+    "fatal_operation_text": "bootstrap_check_in ",
+    "service_name_format": "%s.MachPortRendezvousServer.%d",
+    "service_name_prefix_runtime_value": "not recovered",
+    "logging_fatal_call_rva": "0x2bb757c",
+    "recorded_return_frame_rva": "0x2bb7580",
+    "terminal_trap_rva": "0x6433c28",
+    "got_bindings": [
+      {
+        "rva": "0xb0e5778",
+        "encoded_word": "0x8010000000000c97",
+        "import_ordinal": 3223,
+        "name": "_bootstrap_check_in"
+      },
+      {
+        "rva": "0xb0e5780",
+        "encoded_word": "0x8010000000000c98",
+        "import_ordinal": 3224,
+        "name": "_bootstrap_port"
+      }
+    ],
+    "address_mapping": "raw Rizin container VA minus selected arm64 slice offset 215711744; selected __TEXT vmaddr/fileoff 0; GOT checked through segment VM/file mapping",
+    "evidence_ids": [
+      "ev_82f3f2141119fe942a923239022e0deb9736436697532d62512f695c1635fe4e",
+      "ev_16b09d6aa2f1c6ef5bc346c9c53b489e96256b9f635d4fb7c030e9ca05d32404",
+      "ev_edd4332bd01c511f10a3b5e4c92d9510ab655c4b21b6095f59941b542fc855bd",
+      "ev_ccc539e268db8915a40cbaee7c0f55426066e8525d54108501d2b1a1bda97362"
+    ]
+  },
+  "conclusion": {
+    "proved_failed_precondition": "bootstrap_check_in did not return KERN_SUCCESS; engine CHECK enters fatal logging chain",
+    "same_as_first_pagesize_trap": false,
+    "original_target_kr": "unavailable; not inferred from fixture or logging-time registers",
+    "specific_sandbox_denial_for_target": "not directly observed; same-policy fixture corroborates registration denial",
+    "substr_out_of_range_proved": false,
+    "complete_native_host_ready": false
+  },
+  "owned_fixture": {
+    "command": "bash native/helperprobe/run-macos-fixture.sh --core-fixture-only",
+    "engine_loaded": false,
+    "sandbox_policy_changed": false,
+    "bootstrap_name": "org.wmpfworkbench.owned-probe.<own-pid>",
+    "bootstrap_return": 1100,
+    "bootstrap_return_symbol": "BOOTSTRAP_NOT_PRIVILEGED",
+    "receive_is_null": true,
+    "existing_service_accessed": false,
+    "telemetry_bytes": 283192,
+    "telemetry_source": "parent-created anonymous MAP_SHARED scratch file inherited as descriptor 102",
+    "telemetry_tests": {
+      "trap": {
+        "signal": 5,
+        "published": 2,
+        "wrapper_return_recovered": true
+      },
+      "kill_during_unpublished_record": {
+        "signal": 9,
+        "reserved": 3,
+        "published": 2,
+        "unpublished_skipped": true
+      },
+      "corrupt_record": {
+        "signal": 9,
+        "published_valid": 1,
+        "oversize_name_rejected": true
+      },
+      "corrupt_header": {
+        "signal": 9,
+        "interpretation_rejected": true
+      },
+      "concurrent_callbacks_then_abort": {
+        "threads": 4,
+        "records_per_thread": 8,
+        "published": 32,
+        "signal": 6
+      },
+      "missing_descriptor": {
+        "core_not_attempted": true,
+        "begin_handshake": false
+      },
+      "returned_hard_kill_ms": 5512,
+      "blocked_hard_kill_ms": 5512,
+      "interrupted_hard_kill_ms": 532,
+      "cleanup_hard_kill_ms": 517
+    },
+    "denials_preserved": [
+      "sibling read canary",
+      "HOME read",
+      "outside write",
+      "loopback network",
+      "unlisted exec",
+      "fork",
+      "hw.ncpu",
+      "hw.pagesize"
+    ],
+    "observer_abi_passed": true
+  },
+  "limits": [
+    "No third Core call or new real target execution",
+    "No mach-register/lookup or new IPC policy rule",
+    "No target patch, fatal bypass, successful QI, FlueMain or internal entry",
+    "Journal observes published slots only; it cannot recover historical attempt2 records or an interrupted unpublished callback",
+    "Parent output caps every untrusted length and does not disclose payload bytes",
+    "Further host progress needs a scoped Mach rendezvous design and explicit permission decision; broader runtime conditions remain unverified"
+  ]
+}

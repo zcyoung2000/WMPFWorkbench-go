@@ -95,3 +95,5 @@ parent_reaped=1
 **回调可见性限制：** recorder 在 helper 内预分配，正常 deadline 的 TERM 阶段才打印快照；本次提前 fatal，未导出通知、事件或计数。不能把“日志没有 callback”当成“从未发生 callback”，也不能把它当成 channel-connected、业务 ready 或首屏。现有夹具证明有界记录/拒绝及截止导出行为，不保证提前崩溃时记录可恢复。
 
 本阶段保持 `probe_only`。可用宿主仍缺异步 fatal 原因、ready/error 业务判据、成功启动的资源与授权、接受事件的结果 schema 及正常停机生命周期。此次观测不因失败自动扩大这些权限或重试。
+
+后续离线核对已将原始失败条件定位为 **`bootstrap_check_in` 非 `KERN_SUCCESS`**；最后 trap 位于 fatal 日志处理链，不能将邻近 substr 字符串当作原始失败。相同策略的自有命名 fixture 返回 `BOOTSTRAP_NOT_PRIVILEGED (1100)`，但目标历史 kr 仍未知。新实现可由父进程在回收后恢复固定映射中的已发布 callback；只用自有 fixture 验证，未第三次运行真实引擎，不能补回本次历史记录。见 [Mach bootstrap 定位与崩溃后遥测](async-bootstrap-failure.md)。

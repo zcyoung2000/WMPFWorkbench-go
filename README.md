@@ -42,7 +42,7 @@
 
 ## macOS 原生预览版
 
-macOS 有独立的 Darwin 原生构建链与简化界面，不经过虚拟机、Wine 或远程 Windows。本机环境发现、手动打开微信、显式 loopback 调试连接、配置获权 HTTPS 页面交接及显式 wxapkg 副本处理已实现。隔离引擎探针现已通过 loader/factory/最小接口和线程活性检查，并完成两次公开 Core 入口的受限观测：首轮页大小检查 SIGTRAP；仅精确允许公开页大小兼容查询并通过自有夹具后，第二轮包装器返回 0，随后异步 task_thread 在另一地址 SIGTRAP。helper 均已回收，仍未运行小程序。真实 OpenSDK 授权与 SDK 返回、真实 Mac 调试端点、可用独立宿主、目标身份和首屏仍未验收。详见 [macOS 原生版说明](docs/macos.md) 与 [Core 观测记录](native/helperprobe/core-observation.md)。
+macOS 有独立的 Darwin 原生构建链与简化界面，不经过虚拟机、Wine 或远程 Windows。本机环境发现、手动打开微信、显式 loopback 调试连接、配置获权 HTTPS 页面交接及显式 wxapkg 副本处理已实现。隔离引擎探针现已通过 loader/factory/最小接口和线程活性检查，并完成两次公开 Core 入口的受限观测：首轮页大小检查 SIGTRAP；仅精确允许公开页大小兼容查询并通过自有夹具后，第二轮包装器返回 0，随后异步 task_thread 在另一地址 SIGTRAP。helper 均已回收，仍未运行小程序。后续离线追踪已定位第二次 fatal 为 `bootstrap_check_in` 非零返回；崩溃后回调记录改进仅经自有夹具验证，没有第三次真实调用。真实 OpenSDK 授权与 SDK 返回、真实 Mac 调试端点、可用独立宿主、目标身份和首屏仍未验收。详见 [macOS 原生版说明](docs/macos.md) 与 [Core 观测记录](native/helperprobe/core-observation.md)。
 
 
 ```bash

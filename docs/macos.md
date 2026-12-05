@@ -87,7 +87,7 @@ REA 原有两页 Evidence（`ev_9c73ea81d2e1275b3711bc9bbfc5f7239b0a7e85f00d4bc5
 
 `_FlueMain` 的起始指令消费 `x0` / `x1` 并进入内部初始化，但其外部参数、回调、资源所有权与生命周期契约尚未核实，因此不猜签名、不调用。仓库的 `hostcpp/main.cpp` 依赖 Windows host DLL、Windows TLS 和子进程环境；不能把这些平台特定前置条件直接当作 Darwin ABI。
 
-动态探针现采用窄内容读取 allowlist，而非全盘可读规则：仅自有 worker、指定公开引擎/依赖目录、枚举的系统 framework/dylib 和 dyld cache 分片；根目录仅 literal 目录读取，只有自有 worker 可写。同一实际 profile 的自建构造器验证外读 canary、HOME、外写、网络、未知 exec 和 fork 均拒绝，HOME 环境不变。自有 arm64 六槽 observer 采用预分配有界记录、精确返回位宽并总是拒绝业务事件；exact Core 父进程及实际外层启动分支以 returned/blocked/fault/early-exit/中断/cleanup 夹具验证绝对五秒窗口、固定 500 ms grace 后 KILL 和 wait/reap，监督者位于不同进程组。相同自有 sibling canary 在旧根读取 profile 下可读，新 allowlist 拒绝。首次真实 Core 在主线程 MapFileRegionToMemory 页大小检查附近 `brk 0`；因果夹具进一步证明 `sysconf(29)` / `{6,7}` 对应公开只读 `hw.pagesize_compat`，仅放行它后恢复 16384，`hw.ncpu` 和现代 `hw.pagesize` 仍被拒。第二次在相同约束下新建 helper，包装器返回 0 后 task_thread 在不同 RVA `0x6433c28` SIGTRAP，父进程已回收，底层 fatal 条件仍未知。完整方法和提前崩溃时 callback 无法导出的限制见 [helper 文档](../native/helperprobe/README.md) 和 [观测记录](../native/helperprobe/core-observation.md)。不调用成功 QI、FlueMain、结果回复、在线析构或 dlclose；不因第二次故障继续增加权限或重试。
+动态探针现采用窄内容读取 allowlist，而非全盘可读规则：仅自有 worker、指定公开引擎/依赖目录、枚举的系统 framework/dylib 和 dyld cache 分片；根目录仅 literal 目录读取，只有自有 worker 可写。同一实际 profile 的自建构造器验证外读 canary、HOME、外写、网络、未知 exec 和 fork 均拒绝，HOME 环境不变。自有 arm64 六槽 observer 采用预分配有界记录、精确返回位宽并总是拒绝业务事件；exact Core 父进程及实际外层启动分支以 returned/blocked/fault/early-exit/中断/cleanup 夹具验证绝对五秒窗口、固定 500 ms grace 后 KILL 和 wait/reap，监督者位于不同进程组。相同自有 sibling canary 在旧根读取 profile 下可读，新 allowlist 拒绝。首次真实 Core 在主线程 MapFileRegionToMemory 页大小检查附近 `brk 0`；因果夹具进一步证明 `sysconf(29)` / `{6,7}` 对应公开只读 `hw.pagesize_compat`，仅放行它后恢复 16384，`hw.ncpu` 和现代 `hw.pagesize` 仍被拒。第二次在相同约束下新建 helper，包装器返回 0 后 task_thread 在不同 RVA `0x6433c28` SIGTRAP，父进程已回收。后续离线追踪将原始失败定位为 `bootstrap_check_in` 非零返回，目标 kr 仍未知；同策略自有命名 fixture 返回 1100，未新增 Mach 权限。新共享映射遥测仅经自有 trap/kill/并发/损坏记录夹具验证，尚未第三次运行真实引擎，不能补回第二次历史回调。完整方法见 [helper 文档](../native/helperprobe/README.md)、[观测记录](../native/helperprobe/core-observation.md) 和 [Mach bootstrap 定位](../native/helperprobe/async-bootstrap-failure.md)。不调用成功 QI、FlueMain、结果回复、在线析构或 dlclose；不因第二次故障继续增加权限或重试。
 
 CLI/MCP 的 `cdp_connect` 接受同样的 loopback 限制。Mac 上不提供 launch、登录服务、下载、账号操作、`taskkill` 或 Windows 进程树管理。
 
@@ -101,6 +101,6 @@ CLI/MCP 的 `cdp_connect` 接受同样的 loopback 限制。Mac 上不提供 lau
 
 1. 网站应用开通 PC OpenSDK 权限后，验证官方 HTTPS 页面、服务端一次性 ticket、目标原始 ID、进程签名和实际 Mac 客户端行为；通过前不启用自动拉起。
 2. 获得一个合法、可重复的本机 DevTools/LanDebug 测试端点后，用真实 fixture-like target 验收 `Runtime.evaluate`、console、脚本与 Network 各自能力；不把一个能力推及其他能力。
-3. 独立宿主已有两次受限公开 Core 观测。精确页大小只读例外经因果/边界夹具后，第二次包装器返回 0，再由 task_thread 在 `0x6433c28` 触发 SIGTRAP；下一阻塞是这条异步初始化 fatal 路径的实际触发条件，不能从 trap 或相邻字符串猜权限并连续重试。之后仍需核实业务 ready/error、获接受事件的结果 schema、成功启动所需资源/权限、会话身份和回收契约；不能把失败观测、返回 0 或连接通知当作完整宿主。185 个初始化入口与 1 个终结入口的静态 Evidence 已完整覆盖，数量不是阻断依据。
+3. 独立宿主已有两次受限公开 Core 观测。精确页大小只读例外经因果/边界夹具后，第二次包装器返回 0，再由 task_thread 在 `0x6433c28` 触发 SIGTRAP；下一阻塞已定位为 Mach rendezvous 的 `bootstrap_check_in` 非零返回检查；在当前默认 IPC 拒绝策略下，自有命名 fixture 返回 1100，目标历史 kr 和服务名前缀仍未知。需先明确自有命名/bootstrap 域/端口所有权与最小 IPC 权限设计，不能仅凭邻近字符串放开注册或连续重试。之后仍需核实业务 ready/error、获接受事件的结果 schema、成功启动所需资源/权限、会话身份和回收契约；不能把失败观测、返回 0 或连接通知当作完整宿主。185 个初始化入口与 1 个终结入口的静态 Evidence 已完整覆盖，数量不是阻断依据。
 4. 分开实现并验收 V1/V2 JS/XML 反编译、分包/插件映射和项目脚手架；当前只完成自建 wxapkg fixture 的校验、解密和原始文件提取。
 5. 在 Intel Mac 单独构建并运行 x86_64 `.app`；签名、公证和正式分发需要用户自己的 Developer ID 团队及权限。

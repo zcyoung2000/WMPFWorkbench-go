@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdatomic.h>
 
 enum {
     WMPF_OBSERVER_MAX_RECORDS = 64,
@@ -34,6 +35,22 @@ typedef struct {
     uint8_t name[WMPF_OBSERVER_MAX_NAME_BYTES];
     uint8_t data[WMPF_OBSERVER_MAX_DATA_BYTES];
 } WmpfObserverRecord;
+
+/* Only POD values and lock-free publication words; safe to keep in the owned
+ * parent's MAP_SHARED journal. Reader inspects it only after child wait/reap. */
+typedef struct {
+    _Atomic uint32_t published;
+    WmpfObserverRecord value;
+} WmpfObserverSlot;
+typedef struct {
+    _Atomic uint32_t reserved;
+    _Atomic uint32_t overflow;
+    _Atomic int stop_requested;
+    WmpfObserverSlot records[WMPF_OBSERVER_MAX_RECORDS];
+} WmpfObserverStore;
+
+/* Switch only before callbacks start, or in parent after child is reaped. */
+void wmpf_observer_use_store(WmpfObserverStore *store);
 
 typedef struct {
     const uintptr_t *vtable;

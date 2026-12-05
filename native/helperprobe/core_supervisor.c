@@ -2,6 +2,7 @@
  * its PID until all group signalling is over (waitid WNOWAIT before waitpid).
  * A two-pipe handshake arms an absolute deadline BEFORE the child may call Core.
  * No process name matching, user-session attachment, or target cleanup calls. */
+#include "core_telemetry.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -11,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/types.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -47,6 +49,12 @@ int main(int argc, char **argv) {
             return 3;
         }
     }
+    WmpfCoreTelemetry *journal = NULL;
+    const int journal_fd = wmpf_telemetry_create(argv[1], &journal);
+    if (journal_fd < 0) {
+        fputs("core_not_attempted=1; parent journal creation failed\n", stderr);
+        return 3;
+    }
     posix_spawnattr_t attributes;
     posix_spawn_file_actions_t actions;
     if (posix_spawnattr_init(&attributes) ||
@@ -54,7 +62,8 @@ int main(int argc, char **argv) {
         posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) ||
         posix_spawnattr_setpgroup(&attributes, 0) ||
         posix_spawn_file_actions_adddup2(&actions, begin[1], 100) ||
-        posix_spawn_file_actions_adddup2(&actions, ack[0], 101)) {
+        posix_spawn_file_actions_adddup2(&actions, ack[0], 101) ||
+        posix_spawn_file_actions_adddup2(&actions, journal_fd, WMPF_TELEMETRY_FD)) {
         return 3;
     }
     char *const child_argv[] = {"/usr/bin/sandbox-exec", "-f", argv[1], argv[2], argv[3], NULL};
@@ -65,6 +74,7 @@ int main(int argc, char **argv) {
     (void)posix_spawnattr_destroy(&attributes);
     close(begin[1]);
     close(ack[0]);
+    close(journal_fd);
     if (spawned != 0) {
         fprintf(stderr, "core_not_attempted spawn_errno=%d\n", spawned);
         close(begin[0]);
@@ -167,6 +177,8 @@ int main(int argc, char **argv) {
         printf("target_exit_or_signal exit=%d\n", WEXITSTATUS(result));
     }
     puts("parent_reaped=1");
+    wmpf_telemetry_print_after_reap(journal);
+    (void)munmap(journal, sizeof(*journal));
     if (!began) puts("core_not_attempted=1; no begin handshake");
     return monitor_error || !began || interrupted ? 3 : 0;
 }

@@ -13,15 +13,16 @@
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2,
                "observer publication and signal flag require lock-free int atomics");
 
-typedef struct {
-    _Atomic uint32_t published;
-    WmpfObserverRecord value;
-} WmpfObserverSlot;
+static WmpfObserverStore local_store;
+static WmpfObserverStore *active_store = &local_store;
+#define g_reserved_records (active_store->reserved)
+#define g_overflow_records (active_store->overflow)
+#define g_stop_requested (active_store->stop_requested)
+#define g_records (active_store->records)
 
-static _Atomic uint32_t g_reserved_records;
-static _Atomic uint32_t g_overflow_records;
-static _Atomic int g_stop_requested;
-static WmpfObserverSlot g_records[WMPF_OBSERVER_MAX_RECORDS];
+void wmpf_observer_use_store(WmpfObserverStore *store) {
+    active_store = store == NULL ? &local_store : store;
+}
 
 static const uintptr_t g_observer_vtable[6] = {
     (uintptr_t)wmpf_observer_slot0,
@@ -137,11 +138,16 @@ static void copy_payload_bounded(WmpfObserverRecord *record, const void *source,
         return;
     }
 
+    /* The owned POD store may straddle Mach VM subregions (e.g. __bss's
+     * file-backed/zero-fill boundary). Validate/copy borrowed bytes into an
+     * owned stack buffer, then memcpy into the known fixed writable store. */
+    uint8_t temporary[WMPF_OBSERVER_MAX_DATA_BYTES];
     vm_prot_t protection = 0;
-    const kern_return_t status = wmpf_read_bytes(source, record->data, length,
+    const kern_return_t status = wmpf_read_bytes(source, temporary, length,
                                                  &protection);
     record->data_read_status = status;
     if (status == KERN_SUCCESS && (protection & VM_PROT_READ) != 0) {
+        memcpy(record->data, temporary, length);
         record->data_copied_len = length;
         record->data_truncated = byte_count > length;
     } else {
@@ -194,11 +200,14 @@ uint32_t wmpf_observer_overflow_count(void) {
 int wmpf_observer_copy_record(size_t index, WmpfObserverRecord *output) {
     if (index >= WMPF_OBSERVER_MAX_RECORDS || output == NULL ||
         atomic_load_explicit(&g_records[index].published,
-                             memory_order_acquire) == 0) {
+                             memory_order_acquire) != 1) {
         return 0;
     }
     memcpy(output, &g_records[index].value, sizeof(*output));
-    return 1;
+    return output->name_copied_len <= WMPF_OBSERVER_MAX_NAME_BYTES &&
+           output->data_copied_len <= WMPF_OBSERVER_MAX_DATA_BYTES &&
+           output->kind >= WMPF_OBSERVER_RECORD_CONNECTED &&
+           output->kind <= WMPF_OBSERVER_RECORD_EVENT_REJECTED;
 }
 
 static void print_escaped_name(const WmpfObserverRecord *record) {
@@ -220,6 +229,7 @@ void wmpf_observer_print_records(void) {
     for (size_t i = 0; i < count; i++) {
         WmpfObserverRecord record;
         if (!wmpf_observer_copy_record(i, &record)) {
+            printf("observer_record_unavailable index=%zu; incomplete_or_invalid=1\n", i);
             continue;
         }
         printed++;

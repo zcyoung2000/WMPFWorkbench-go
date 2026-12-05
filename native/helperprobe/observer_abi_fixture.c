@@ -87,6 +87,9 @@ int main(void) {
         record.data_copied_len != WMPF_OBSERVER_MAX_DATA_BYTES ||
         record.data_truncated != 1 ||
         record.data[WMPF_OBSERVER_MAX_DATA_BYTES - 1] != 0x5a) {
+        fprintf(stderr, "payload fixture details: original=%u copied=%u status=%d truncated=%u last=%u\n",
+                record.data_original_len, record.data_copied_len, record.data_read_status,
+                record.data_truncated, record.data[WMPF_OBSERVER_MAX_DATA_BYTES - 1]);
         return fail("payload copy limit/truncation accounting was incorrect");
     }
 

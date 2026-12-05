@@ -470,16 +470,19 @@ fi
 chmod 700 "$HOST"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$ENGINE_HOST" \
   "$ROOT/engine_host.c" "$ROOT/memory_probe.c" "$ROOT/activity_probe.c" \
-  "$ROOT/observer_probe.c" "$ROOT/observer_trampolines.S" "$ROOT/core_control.c" -pthread -ldl
+  "$ROOT/observer_probe.c" "$ROOT/observer_trampolines.S" "$ROOT/core_control.c" \
+  "$ROOT/core_telemetry.c" -pthread -ldl
 chmod 700 "$ENGINE_HOST"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" -o "$OBSERVER_FIXTURE" \
   "$ROOT/observer_abi_fixture.c" "$ROOT/observer_probe.c" \
   "$ROOT/memory_probe.c" "$ROOT/observer_trampolines.S" -pthread
 chmod 700 "$OBSERVER_FIXTURE"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" -o "$CORE_FIXTURE" \
-  "$ROOT/core_observation_fixture.c" "$ROOT/core_control.c" \
+  "$ROOT/core_observation_fixture.c" "$ROOT/core_control.c" "$ROOT/core_telemetry.c" \
   "$ROOT/observer_probe.c" "$ROOT/memory_probe.c" "$ROOT/observer_trampolines.S" -pthread
-/usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$CORE_SUPERVISOR" "$ROOT/core_supervisor.c"
+/usr/bin/clang -std=c11 -Wall -Wextra -Werror -I "$ROOT" -o "$CORE_SUPERVISOR" \
+  "$ROOT/core_supervisor.c" "$ROOT/core_telemetry.c" "$ROOT/observer_probe.c" \
+  "$ROOT/memory_probe.c" "$ROOT/observer_trampolines.S" -pthread
 chmod 700 "$CORE_FIXTURE" "$CORE_SUPERVISOR"
 /usr/bin/clang -std=c11 -Wall -Wextra -Werror -o "$REAPER" \
   "$ROOT/reaper_fixture.c"
@@ -707,6 +710,40 @@ reference_pagesize="$(/usr/bin/awk '/^pagesize_observation/ { split($3,a,"="); p
 /usr/bin/grep -Fq 'unrelated_scalar sysctl_name=hw.ncpu status=-1 errno=1' "$SCRATCH/pagesize-allowed.log"
 /usr/bin/grep -Fq 'unrelated_scalar sysctl_name=hw.pagesize status=-1 errno=1' "$SCRATCH/pagesize-allowed.log"
 echo "PASS: exact hw.pagesize_compat read alone fixes sysconf/MIB/name query to $reference_pagesize; hw.ncpu and modern hw.pagesize remain denied"
+"$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" bootstrap-denied >"$SCRATCH/bootstrap-denied.log" 2>&1
+/usr/bin/grep -Fq 'owned_bootstrap_check_in kr=1100 not_privileged=1 receive_is_null=1' "$SCRATCH/bootstrap-denied.log"
+/usr/bin/grep -Fq 'target_exit_or_signal exit=0' "$SCRATCH/bootstrap-denied.log"
+echo "PASS: own-only bootstrap_check_in under unchanged policy returns BOOTSTRAP_NOT_PRIVILEGED; no service permission added"
+
+"$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" journal-missing >"$SCRATCH/journal-missing.log" 2>&1 && missing_status=0 || missing_status=$?
+[[ "$missing_status" -eq 3 ]] || { /bin/cat "$SCRATCH/journal-missing.log" >&2; exit 1; }
+/usr/bin/grep -Fq 'core_not_attempted=1; no begin handshake' "$SCRATCH/journal-missing.log"
+/usr/bin/grep -Fq 'parent_journal_coverage=unattached' "$SCRATCH/journal-missing.log"
+for journal_case in journal-trap journal-partial journal-corrupt journal-bad-header journal-concurrent; do
+  start_runner "$CORE_SUPERVISOR" "$PROFILE" "$CORE_FIXTURE" "$journal_case" >"$SCRATCH/$journal_case.log" 2>&1
+  start_watchdog 15 1
+  wait_runner
+  [[ "$RUNNER_STATUS" -eq 0 ]] || { /bin/cat "$SCRATCH/$journal_case.log" >&2; exit 1; }
+  /usr/bin/grep -Fq 'parent_reaped=1' "$SCRATCH/$journal_case.log"
+  if [[ "$journal_case" == "journal-bad-header" ]]; then
+    /usr/bin/grep -Fq 'parent_journal_invalid=1' "$SCRATCH/$journal_case.log"
+  else
+    /usr/bin/grep -Fq 'source=post_reap' "$SCRATCH/$journal_case.log"
+    if [[ "$journal_case" == "journal-concurrent" ]]; then
+      /usr/bin/grep -Fq 'observer_record_summary reserved=32 published=32 overflow=0' "$SCRATCH/$journal_case.log"
+    else
+      /usr/bin/grep -Fq 'handler_event_rejected_raw_id=0x00000007' "$SCRATCH/$journal_case.log"
+    fi
+  fi
+done
+/usr/bin/grep -Fq 'target_exit_or_signal signal=5' "$SCRATCH/journal-trap.log"
+/usr/bin/grep -Fq 'parent_journal_wrapper_raw32=0 signed32=0' "$SCRATCH/journal-trap.log"
+/usr/bin/grep -Fq 'observer_record_summary reserved=2 published=2' "$SCRATCH/journal-trap.log"
+/usr/bin/grep -Fq 'target_exit_or_signal signal=9' "$SCRATCH/journal-partial.log"
+/usr/bin/grep -Fq 'observer_record_summary reserved=3 published=2' "$SCRATCH/journal-partial.log"
+/usr/bin/grep -Fq 'observer_record_unavailable index=2' "$SCRATCH/journal-partial.log"
+/usr/bin/grep -Fq 'observer_record_unavailable index=0' "$SCRATCH/journal-corrupt.log"
+echo "PASS: parent recovers bounded published callbacks after SIGTRAP/SIGKILL; partial/corrupt records and header rejected; concurrent writers survive fault"
 
 for core_case in returned blocked fault early-exit; do
   set +e

@@ -1,4 +1,5 @@
 #include "core_control.h"
+#include "core_telemetry.h"
 #include "observer_probe.h"
 #include <pthread.h>
 #include <signal.h>
@@ -33,6 +34,8 @@ static void *record_at_cutoff(void *unused) {
     return NULL;
 }
 int wmpf_core_observation_begin(void) {
+    /* Fail closed before Begin/Go if the parent-owned journal cannot be used. */
+    if (!wmpf_telemetry_attach()) return 0;
     struct sigaction action = {0};
     action.sa_handler = cutoff;
     sigemptyset(&action.sa_mask);
@@ -44,6 +47,7 @@ int wmpf_core_observation_begin(void) {
     char go = 0;
     if (read(101, &go, 1) != 1 || go != 'G' ||
         atomic_load_explicit(&cutoff_received, memory_order_relaxed)) return 0;
+    wmpf_telemetry_mark_begin();
     printf("core_call_begin monotonic_ns=%llu\n",
            (unsigned long long)wmpf_core_monotonic_ns());
     fflush(stdout);

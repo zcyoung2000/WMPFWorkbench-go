@@ -1,5 +1,6 @@
 #include "activity_probe.h"
 #include "core_control.h"
+#include "core_telemetry.h"
 #include "observer_probe.h"
 #include <dlfcn.h>
 #include "memory_probe.h"
@@ -240,9 +241,11 @@ static int observe_core_once(void *receiver, uintptr_t entry,
         return 16;
     }
     const uint32_t raw = core.call(receiver, config, runtime_parent, &wmpf_observer_receiver);
+    const uint64_t returned_ns = wmpf_core_monotonic_ns();
+    wmpf_telemetry_mark_wrapper(raw, returned_ns);
     printf("core_wrapper_return_raw32=%" PRIu32 " signed32=%" PRId32
            " monotonic_ns=%" PRIu64 "; submission_only=1\n",
-           raw, (int32_t)raw, wmpf_core_monotonic_ns());
+           raw, (int32_t)raw, returned_ns);
     fflush(stdout);
     wmpf_core_observation_wait();
 }
